@@ -1,0 +1,819 @@
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue';
+import { useRouter } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import { db } from '@/services/db';
+import { audit } from '@/services/audit';
+import * as XLSX from 'xlsx';
+import DataTable from '@/components/DataTable.vue';
+import Modal from '@/components/Modal.vue';
+import {
+  Users,
+  Plus,
+  Search,
+  Filter,
+  Download,
+  Upload,
+  FileSpreadsheet,
+  Eye,
+  Edit,
+  Trash2,
+  ChevronDown,
+  AlertTriangle,
+} from 'lucide-vue-next';
+
+const router = useRouter();
+const authStore = useAuthStore();
+const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
+
+const isLoading = ref(false);
+const searchQuery = ref('');
+const orgFilter = ref('');
+const statusFilter = ref('');
+const cycleFilter = ref('');
+const organizations = ref<any[]>([]);
+const declarants = ref<any[]>([]);
+const years = ref<number[]>([]);
+
+const showAddModal = ref(false);
+const showEditModal = ref(false);
+const showImportModal = ref(false);
+const editingDeclarant = ref<any>(null);
+const showDeleteConfirm = ref(false);
+const declarantToDelete = ref<string | null>(null);
+
+const formData = ref({
+  organization_id: '',
+  full_name: '',
+  staff_id: '',
+  rank: '',
+  grade_level: '',
+  department: '',
+  phone: '',
+  email: '',
+  date_of_assumption: '',
+  date_due_for_declaration: '',
+  declaration_cycle_year: new Date().getFullYear(),
+  notes: '',
+});
+
+const importFile = ref<File | null>(null);
+const importPreview = ref<any[]>([]);
+const importTargetOrg = ref('');
+const importResults = ref({ success: 0, skipped: 0, errors: [] as string[] });
+const showImportResults = ref(false);
+
+const columns = [
+  { key: 'full_name', label: 'Full Name', sortable: true },
+  { key: 'staff_id', label: 'Staff ID', sortable: true },
+  { key: 'rank_gl', label: 'Rank / GL', sortable: false },
+  { key: 'organization_name', label: 'Organization', sortable: true },
+  { key: 'phone', label: 'Phone', sortable: false },
+  { key: 'date_due_for_declaration', label: 'Due Date', sortable: true },
+  { key: 'status', label: 'Status', sortable: true },
+  { key: 'actions', label: 'Actions', sortable: false },
+];
+
+async function loadData(): Promise<void> {
+  isLoading.value = true;
+  try {
+    // Load organizations for filter and form
+    const orgs = await db.select(
+      `SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name`
+    );
+    organizations.value = orgs;
+
+    // Load available years
+    const yearRows = await db.select(
+      `SELECT DISTINCT declaration_cycle_year FROM declarants WHERE deleted_at IS NULL AND declaration_cycle_year IS NOT NULL ORDER BY declaration_cycle_year DESC`
+    );
+    years.value = yearRows.map(r => r.declaration_cycle_year).filter(Boolean);
+
+    // Build query
+    let sql = `
+      SELECT
+        d.*,
+        o.name as organization_name
+      FROM declarants d
+      JOIN organizations o ON o.id = d.organization_id
+      WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+    `;
+    const params: any[] = [];
+
+    if (searchQuery.value) {
+      sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ?)`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+    }
+    if (orgFilter.value) {
+      sql += ` AND d.organization_id = ?`;
+      params.push(orgFilter.value);
+    }
+    if (statusFilter.value) {
+      sql += ` AND d.status = ?`;
+      params.push(statusFilter.value);
+    }
+    if (cycleFilter.value) {
+      sql += ` AND d.declaration_cycle_year = ?`;
+      params.push(cycleFilter.value);
+    }
+
+    sql += ` ORDER BY d.full_name`;
+
+    const rows = await db.select(sql, params);
+    declarants.value = rows;
+  } catch (error) {
+    console.error('Failed to load declarants:', error);
+  } finally {
+    isLoading.value = false;
+  }
+}
+
+function openAddModal(): void {
+  resetForm();
+  formData.value.declaration_cycle_year = new Date().getFullYear();
+  showAddModal.value = true;
+}
+
+function openEditModal(decl: any): void {
+  editingDeclarant.value = decl;
+  formData.value = {
+    organization_id: decl.organization_id,
+    full_name: decl.full_name,
+    staff_id: decl.staff_id || '',
+    rank: decl.rank || '',
+    grade_level: decl.grade_level || '',
+    department: decl.department || '',
+    phone: decl.phone || '',
+    email: decl.email || '',
+    date_of_assumption: decl.date_of_assumption || '',
+    date_due_for_declaration: decl.date_due_for_declaration || '',
+    declaration_cycle_year: decl.declaration_cycle_year || new Date().getFullYear(),
+    notes: decl.notes || '',
+  };
+  showEditModal.value = true;
+}
+
+function resetForm(): void {
+  formData.value = {
+    organization_id: '',
+    full_name: '',
+    staff_id: '',
+    rank: '',
+    grade_level: '',
+    department: '',
+    phone: '',
+    email: '',
+    date_of_assumption: '',
+    date_due_for_declaration: '',
+    declaration_cycle_year: new Date().getFullYear(),
+    notes: '',
+  };
+  editingDeclarant.value = null;
+}
+
+async function handleSubmit(): Promise<void> {
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const isEdit = !!editingDeclarant.value;
+
+  // Validate required fields
+  if (!formData.value.organization_id || !formData.value.full_name) {
+    alert('Organization and Full Name are required');
+    return;
+  }
+
+  try {
+    if (isEdit) {
+      await db.execute(
+        `UPDATE declarants SET
+          organization_id = ?, full_name = ?, staff_id = ?, rank = ?, grade_level = ?,
+          department = ?, phone = ?, email = ?, date_of_assumption = ?,
+          date_due_for_declaration = ?, declaration_cycle_year = ?, notes = ?, updated_at = ?
+        WHERE id = ?`,
+        [
+          formData.value.organization_id,
+          formData.value.full_name,
+          formData.value.staff_id,
+          formData.value.rank,
+          formData.value.grade_level,
+          formData.value.department,
+          formData.value.phone,
+          formData.value.email,
+          formData.value.date_of_assumption,
+          formData.value.date_due_for_declaration,
+          formData.value.declaration_cycle_year,
+          formData.value.notes,
+          now,
+          editingDeclarant.value.id,
+        ]
+      );
+      await audit.update('declarant', editingDeclarant.value.id, formData.value);
+    } else {
+      const id = crypto.randomUUID();
+      await db.execute(
+        `INSERT INTO declarants (
+          id, organization_id, full_name, staff_id, rank, grade_level,
+          department, phone, email, date_of_assumption, date_due_for_declaration,
+          declaration_cycle_year, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?)`,
+        [
+          id,
+          formData.value.organization_id,
+          formData.value.full_name,
+          formData.value.staff_id,
+          formData.value.rank,
+          formData.value.grade_level,
+          formData.value.department,
+          formData.value.phone,
+          formData.value.email,
+          formData.value.date_of_assumption,
+          formData.value.date_due_for_declaration,
+          formData.value.declaration_cycle_year,
+          formData.value.notes,
+          now,
+          now,
+        ]
+      );
+      await audit.create('declarant', id, formData.value);
+    }
+
+    showAddModal.value = false;
+    showEditModal.value = false;
+    resetForm();
+    await loadData();
+  } catch (error: any) {
+    console.error('Failed to save declarant:', error);
+    if (error.message?.includes('UNIQUE constraint failed')) {
+      alert('A declarant with this Staff ID already exists in this organization.');
+    } else {
+      alert('Failed to save declarant. Please try again.');
+    }
+  }
+}
+
+function confirmDelete(declarantId: string): void {
+  declarantToDelete.value = declarantId;
+  showDeleteConfirm.value = true;
+}
+
+async function handleDelete(): Promise<void> {
+  if (!declarantToDelete.value) return;
+
+  try {
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    await db.execute(
+      `UPDATE declarants SET deleted_at = ?, updated_at = ? WHERE id = ?`,
+      [now, now, declarantToDelete.value]
+    );
+    await audit.delete('declarant', declarantToDelete.value);
+    showDeleteConfirm.value = false;
+    declarantToDelete.value = null;
+    await loadData();
+  } catch (error) {
+    console.error('Failed to delete declarant:', error);
+    alert('Failed to delete declarant.');
+  }
+}
+
+function viewDeclarant(declarantId: string): void {
+  router.push(`/declarants/${declarantId}`);
+}
+
+// Excel Import
+function handleFileSelect(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  if (input.files && input.files[0]) {
+    importFile.value = input.files[0];
+    previewImport();
+  }
+}
+
+async function previewImport(): Promise<void> {
+  if (!importFile.value || !importTargetOrg.value) return;
+
+  try {
+    const data = await importFile.value.arrayBuffer();
+    const workbook = XLSX.read(data, { type: 'array' });
+    const sheetName = workbook.SheetNames[0];
+    const worksheet = workbook.Sheets[sheetName];
+    const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+    importPreview.value = json.slice(0, 20).map((row: any) => ({
+      full_name: row['Full Name'] || row['full_name'] || '',
+      staff_id: row['Staff ID'] || row['staff_id'] || '',
+      rank: row['Rank'] || row['rank'] || '',
+      grade_level: row['Grade Level'] || row['grade_level'] || '',
+      department: row['Department'] || row['department'] || '',
+      phone: row['Phone'] || row['phone'] || '',
+      email: row['Email'] || row['email'] || '',
+    }));
+  } catch (error) {
+    console.error('Import preview failed:', error);
+    alert('Failed to read Excel file. Please check the format.');
+  }
+}
+
+async function executeImport(): Promise<void> {
+  if (!importFile.value || !importTargetOrg.value) return;
+
+  importResults.value = { success: 0, skipped: 0, errors: [] };
+
+  try {
+    const data = await importFile.value.arrayBuffer();
+    const workbook = XLSX.read(data, { type: 'array' });
+    const sheetName = workbook.SheetNames[0];
+    const worksheet = workbook.Sheets[sheetName];
+    const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
+
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    const cycleYear = new Date().getFullYear();
+
+    for (const row of json) {
+      const fullName = row['Full Name'] || row['full_name'] || '';
+      const staffId = row['Staff ID'] || row['staff_id'] || '';
+      const rank = row['Rank'] || row['rank'] || '';
+      const gradeLevel = row['Grade Level'] || row['grade_level'] || '';
+      const department = row['Department'] || row['department'] || '';
+      const phone = row['Phone'] || row['phone'] || '';
+      const email = row['Email'] || row['email'] || '';
+
+      if (!fullName) {
+        importResults.value.errors.push(`Row missing Full Name`);
+        continue;
+      }
+
+      // Check for duplicate staff_id in organization
+      if (staffId) {
+        const existing = await db.selectOne(
+          `SELECT id FROM declarants WHERE organization_id = ? AND staff_id = ? AND deleted_at IS NULL`,
+          [importTargetOrg.value, staffId]
+        );
+        if (existing) {
+          importResults.value.skipped++;
+          importResults.value.errors.push(`Duplicate Staff ID: ${staffId} (${fullName})`);
+          continue;
+        }
+      }
+
+      const id = crypto.randomUUID();
+      await db.execute(
+        `INSERT INTO declarants (
+          id, organization_id, full_name, staff_id, rank, grade_level,
+          department, phone, email, declaration_cycle_year, status, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?)`,
+        [
+          id,
+          importTargetOrg.value,
+          fullName,
+          staffId,
+          rank,
+          gradeLevel,
+          department,
+          phone,
+          email,
+          cycleYear,
+          `Imported via Excel on ${now}`,
+          now,
+          now,
+        ]
+      );
+      importResults.value.success++;
+    }
+
+    await audit.import('declarant', importResults.value.success, {
+      organization_id: importTargetOrg.value,
+      skipped: importResults.value.skipped,
+    });
+
+    showImportResults.value = true;
+    importFile.value = null;
+    importPreview.value = [];
+    importTargetOrg.value = '';
+    await loadData();
+  } catch (error) {
+    console.error('Import failed:', error);
+    alert('Import failed. Please try again.');
+  }
+}
+
+function downloadTemplate(): void {
+  const headers = ['Full Name', 'Staff ID', 'Rank', 'Grade Level', 'Department', 'Phone', 'Email'];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Declarants Template');
+  XLSX.writeFile(wb, 'Declarants_Import_Template.xlsx');
+}
+
+function exportDefaulters(): void {
+  const defaulters = declarants.value.filter(d => d.status === 'not_submitted');
+  if (defaulters.length === 0) {
+    alert('No defaulters to export');
+    return;
+  }
+
+  const data = defaulters.map(d => ({
+    'Full Name': d.full_name,
+    'Staff ID': d.staff_id || '',
+    'Rank': d.rank || '',
+    'Grade Level': d.grade_level || '',
+    'Department': d.department || '',
+    'Organization': d.organization_name,
+    'Phone': d.phone || '',
+    'Email': d.email || '',
+    'Due Date': d.date_due_for_declaration || '',
+    'Cycle Year': d.declaration_cycle_year || '',
+  }));
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb, ws, 'Defaulters');
+  XLSX.writeFile(wb, `Defaulters_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+function getStatusClass(status: string): string {
+  switch (status) {
+    case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
+    case 'verified': return 'bg-status-verified-bg text-status-verified-text';
+    case 'not_submitted': return 'bg-status-not_submitted-bg text-status-not_submitted-text';
+    case 'overdue': return 'bg-status-overdue-bg text-status-overdue-text';
+    case 'queried': return 'bg-status-queried-bg text-status-queried-text';
+    case 'cleared': return 'bg-status-cleared-bg text-status-cleared-text';
+    default: return 'bg-gray-100 text-gray-600';
+  }
+}
+
+function formatDate(dateStr: string): string {
+  if (!dateStr) return '—';
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+onMounted(() => {
+  loadData();
+});
+</script>
+
+<template>
+  <div class="p-6 space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-text-primary">Declarants</h1>
+        <p class="text-text-secondary mt-1">Manage public officers for asset declaration</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button v-if="canManage" @click="openAddModal" class="btn-primary flex items-center gap-2">
+          <Plus class="w-4 h-4" />
+          Add Declarant
+        </button>
+        <button v-if="canManage" @click="showImportModal = true" class="btn-secondary flex items-center gap-2">
+          <Upload class="w-4 h-4" />
+          Import Excel
+        </button>
+        <button @click="exportDefaulters" class="btn-secondary flex items-center gap-2">
+          <Download class="w-4 h-4" />
+          Export Defaulters
+        </button>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="card p-4">
+      <div class="flex flex-col sm:flex-row gap-4">
+        <div class="relative flex-1">
+          <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
+          <input
+            v-model="searchQuery"
+            @keyup.enter="loadData"
+            type="text"
+            placeholder="Search by name, staff ID, phone..."
+            class="input-field pl-10"
+          />
+        </div>
+        <select v-model="orgFilter" @change="loadData" class="input-field w-56">
+          <option value="">All Organizations</option>
+          <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}</option>
+        </select>
+        <select v-model="statusFilter" @change="loadData" class="input-field w-40">
+          <option value="">All Status</option>
+          <option value="not_submitted">Not Submitted</option>
+          <option value="submitted">Submitted</option>
+          <option value="verified">Verified</option>
+          <option value="queried">Queried</option>
+          <option value="cleared">Cleared</option>
+        </select>
+        <select v-model="cycleFilter" @change="loadData" class="input-field w-36">
+          <option value="">All Years</option>
+          <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Table -->
+    <div class="card">
+      <DataTable
+        :columns="columns"
+        :data="declarants"
+        :loading="isLoading"
+        :empty-message="'No declarants found'"
+        :empty-icon="Users"
+        :row-key="'id'"
+        :hoverable="true"
+        :striped="true"
+      >
+        <template #rank_gl="{ row }">
+          <span>{{ row.rank || '—' }} / {{ row.grade_level || '—' }}</span>
+        </template>
+        <template #organization_name="{ row }">
+          <span class="hidden sm:inline">{{ row.organization_name }}</span>
+          <span class="sm:hidden text-text-secondary">{{ row.organization_name }}</span>
+        </template>
+        <template #phone="{ row }">
+          <span>{{ row.phone || '—' }}</span>
+        </template>
+        <template #date_due_for_declaration="{ row }">
+          <span>{{ formatDate(row.date_due_for_declaration) }}</span>
+        </template>
+        <template #status="{ row }">
+          <span :class="['status-pill', getStatusClass(row.status)]">
+            {{ row.status.replace('_', ' ') }}
+          </span>
+        </template>
+        <template #actions="{ row }">
+          <div class="flex items-center gap-1">
+            <button
+              @click="viewDeclarant(row.id)"
+              class="btn-ghost p-1.5 text-text-secondary hover:text-primary"
+              title="View"
+            >
+              <Eye class="w-4 h-4" />
+            </button>
+            <button
+              v-if="canManage"
+              @click="openEditModal(row)"
+              class="btn-ghost p-1.5 text-text-secondary hover:text-blue-600"
+              title="Edit"
+            >
+              <Edit class="w-4 h-4" />
+            </button>
+            <button
+              v-if="canManage"
+              @click="confirmDelete(row.id)"
+              class="btn-ghost p-1.5 text-text-secondary hover:text-red-600"
+              title="Delete"
+            >
+              <Trash2 class="w-4 h-4" />
+            </button>
+          </div>
+        </template>
+      </DataTable>
+    </div>
+
+    <!-- Add/Edit Modal -->
+    <Modal v-model="showAddModal" title="Add Declarant" size="lg">
+      <form @submit.prevent="handleSubmit" class="space-y-4">
+        <div>
+          <label class="label-field">Organization *</label>
+          <select v-model="formData.organization_id" class="input-field" required>
+            <option value="">Select Organization</option>
+            <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="label-field">Full Name *</label>
+            <input v-model="formData.full_name" type="text" class="input-field" required placeholder="John Doe" />
+          </div>
+          <div>
+            <label class="label-field">Staff ID</label>
+            <input v-model="formData.staff_id" type="text" class="input-field" placeholder="e.g. KOG/2024/001" />
+          </div>
+          <div>
+            <label class="label-field">Rank</label>
+            <input v-model="formData.rank" type="text" class="input-field" placeholder="e.g. Director" />
+          </div>
+          <div>
+            <label class="label-field">Grade Level</label>
+            <input v-model="formData.grade_level" type="text" class="input-field" placeholder="e.g. GL 15" />
+          </div>
+          <div>
+            <label class="label-field">Department</label>
+            <input v-model="formData.department" type="text" class="input-field" placeholder="e.g. Finance" />
+          </div>
+          <div>
+            <label class="label-field">Phone</label>
+            <input v-model="formData.phone" type="tel" class="input-field" placeholder="+234..." />
+          </div>
+          <div>
+            <label class="label-field">Email</label>
+            <input v-model="formData.email" type="email" class="input-field" placeholder="john.doe@mda.gov.ng" />
+          </div>
+          <div>
+            <label class="label-field">Date of Assumption</label>
+            <input v-model="formData.date_of_assumption" type="date" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Due Date</label>
+            <input v-model="formData.date_due_for_declaration" type="date" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Cycle Year *</label>
+            <input v-model.number="formData.declaration_cycle_year" type="number" class="input-field" min="2020" max="2030" required />
+          </div>
+        </div>
+
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="formData.notes" rows="3" class="input-field" placeholder="Additional notes" />
+        </div>
+
+        <template #footer>
+          <button type="button" @click="showAddModal = false" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">
+            <Plus class="w-4 h-4 mr-1" />
+            Save Declarant
+          </button>
+        </template>
+      </form>
+    </Modal>
+
+    <Modal v-model="showEditModal" title="Edit Declarant" size="lg">
+      <form @submit.prevent="handleSubmit" class="space-y-4">
+        <div>
+          <label class="label-field">Organization *</label>
+          <select v-model="formData.organization_id" class="input-field" required>
+            <option value="">Select Organization</option>
+            <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}</option>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="label-field">Full Name *</label>
+            <input v-model="formData.full_name" type="text" class="input-field" required />
+          </div>
+          <div>
+            <label class="label-field">Staff ID</label>
+            <input v-model="formData.staff_id" type="text" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Rank</label>
+            <input v-model="formData.rank" type="text" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Grade Level</label>
+            <input v-model="formData.grade_level" type="text" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Department</label>
+            <input v-model="formData.department" type="text" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Phone</label>
+            <input v-model="formData.phone" type="tel" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Email</label>
+            <input v-model="formData.email" type="email" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Date of Assumption</label>
+            <input v-model="formData.date_of_assumption" type="date" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Due Date</label>
+            <input v-model="formData.date_due_for_declaration" type="date" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Cycle Year *</label>
+            <input v-model.number="formData.declaration_cycle_year" type="number" class="input-field" min="2020" max="2030" required />
+          </div>
+        </div>
+
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="formData.notes" rows="3" class="input-field" />
+        </div>
+
+        <template #footer>
+          <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">
+            <Edit class="w-4 h-4 mr-1" />
+            Update Declarant
+          </button>
+        </template>
+      </form>
+    </Modal>
+
+    <!-- Import Modal -->
+    <Modal v-model="showImportModal" title="Import Declarants from Excel" size="lg">
+      <div class="space-y-4">
+        <div>
+          <p class="text-sm text-text-secondary mb-3">Download the template, fill in declarant data, then upload.</p>
+          <button @click="downloadTemplate" class="btn-ghost flex items-center gap-2 text-sm">
+            <FileSpreadsheet class="w-4 h-4" />
+            Download Template
+          </button>
+        </div>
+
+        <div class="border-t border-border pt-4">
+          <div>
+            <label class="label-field">Target Organization *</label>
+            <select v-model="importTargetOrg" class="input-field" required @change="previewImport">
+              <option value="">Select Organization</option>
+              <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}</option>
+            </select>
+          </div>
+
+          <div class="mt-3">
+            <label class="label-field">Excel File (.xlsx, .xls, .csv) *</label>
+            <input
+              type="file"
+              @change="handleFileSelect"
+              accept=".xlsx,.xls,.csv"
+              class="input-field"
+              required
+            />
+          </div>
+
+          <div v-if="importPreview.length > 0" class="mt-4">
+            <p class="text-sm font-medium text-text-primary mb-2">Preview (first 20 rows):</p>
+            <div class="max-h-48 overflow-auto border border-border rounded-lg">
+              <table class="table text-xs">
+                <thead>
+                  <tr>
+                    <th>Full Name</th>
+                    <th>Staff ID</th>
+                    <th>Rank</th>
+                    <th>Grade Level</th>
+                    <th>Department</th>
+                    <th>Phone</th>
+                    <th>Email</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="(row, i) in importPreview" :key="i">
+                    <td>{{ row.full_name }}</td>
+                    <td>{{ row.staff_id }}</td>
+                    <td>{{ row.rank }}</td>
+                    <td>{{ row.grade_level }}</td>
+                    <td>{{ row.department }}</td>
+                    <td>{{ row.phone }}</td>
+                    <td>{{ row.email }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="showImportResults" class="p-4 bg-green-50 border border-green-200 rounded-lg">
+          <h4 class="font-medium text-green-800 mb-2">Import Complete</h4>
+          <div class="grid grid-cols-3 gap-4 text-sm">
+            <div class="text-center">
+              <p class="text-2xl font-bold text-green-600">{{ importResults.success }}</p>
+              <p class="text-green-700">Imported</p>
+            </div>
+            <div class="text-center">
+              <p class="text-2xl font-bold text-amber-600">{{ importResults.skipped }}</p>
+              <p class="text-amber-700">Skipped (Duplicates)</p>
+            </div>
+            <div class="text-center">
+              <p class="text-2xl font-bold text-red-600">{{ importResults.errors.length }}</p>
+              <p class="text-red-700">Errors</p>
+            </div>
+          </div>
+          <div v-if="importResults.errors.length > 0" class="mt-3 max-h-32 overflow-auto text-xs text-red-700">
+            <p v-for="err in importResults.errors" :key="err" class="font-mono">{{ err }}</p>
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" @click="showImportModal = false; showImportResults = false; importFile = null; importPreview = []; importTargetOrg = ''" class="btn-secondary">Cancel</button>
+        <button
+          v-if="!showImportResults"
+          @click="executeImport"
+          :disabled="!importFile || !importTargetOrg"
+          class="btn-primary"
+        >
+          <Upload class="w-4 h-4 mr-1" />
+          Import
+        </button>
+        <button v-else @click="showImportModal = false; showImportResults = false; importFile = null; importPreview = []; importTargetOrg = ''" class="btn-primary">Done</button>
+      </template>
+    </Modal>
+
+    <!-- Delete Confirm Modal -->
+    <Modal v-model="showDeleteConfirm" title="Delete Declarant" size="sm">
+      <p class="text-text-secondary">Are you sure you want to delete this declarant? This will soft-delete the record.</p>
+      <template #footer>
+        <button @click="showDeleteConfirm = false" class="btn-secondary">Cancel</button>
+        <button @click="handleDelete" class="btn-danger">Delete</button>
+      </template>
+    </Modal>
+  </div>
+</template>

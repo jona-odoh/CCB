@@ -1,0 +1,589 @@
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue';
+import { useAuthStore } from '@/stores/auth';
+import { useSettingsStore } from '@/stores/settings';
+import { db } from '@/services/db';
+import { audit } from '@/services/audit';
+import * as crypto from 'crypto-js';
+import Modal from '@/components/Modal.vue';
+import {
+  Settings,
+  Building2,
+  UserPlus,
+  UserMinus,
+  Lock,
+  Eye,
+  EyeOff,
+  Save,
+  Download,
+  Upload,
+  AlertTriangle,
+  Shield,
+  Info,
+} from 'lucide-vue-next';
+
+const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
+
+const activeTab = ref<'office' | 'users' | 'security' | 'backup' | 'about'>('office');
+const isSaving = ref(false);
+const isLoading = ref(false);
+
+// Office Settings
+const officeSettings = ref({
+  state_name: '',
+  office_name: '',
+  slip_prefix: '',
+});
+
+// User Management
+const users = ref<any[]>([]);
+const showAddUserModal = ref(false);
+const showResetPasswordModal = ref(false);
+const editingUser = ref<any>(null);
+const userToReset = ref<string | null>(null);
+
+const userForm = ref({
+  full_name: '',
+  username: '',
+  password: '',
+  role: 'viewer',
+  phone: '',
+});
+
+// Password Change
+const passwordForm = ref({
+  current: '',
+  new: '',
+  confirm: '',
+});
+
+// Backup
+const backupStatus = ref('');
+
+const tabs = [
+  { id: 'office', label: 'Office Settings', icon: Building2 },
+  { id: 'users', label: 'User Management', icon: Users, roles: ['director', 'admin'] },
+  { id: 'security', label: 'Security', icon: Shield, roles: ['director', 'admin'] },
+  { id: 'backup', label: 'Backup', icon: Download, roles: ['director', 'admin'] },
+  { id: 'about', label: 'About', icon: Info },
+].filter(t => !t.roles || t.roles.includes(authStore.userRole));
+
+async function loadData(): Promise<void> {
+  await settingsStore.loadSettings();
+  officeSettings.value = {
+    state_name: settingsStore.settings.value.state_name || '',
+    office_name: settingsStore.settings.value.office_name || '',
+    slip_prefix: settingsStore.settings.value.slip_prefix || '',
+  };
+  await loadUsers();
+}
+
+async function loadUsers(): Promise<void> {
+  try {
+    const rows = await db.select(
+      `SELECT id, full_name, username, role, phone, is_active, last_login_at, created_at FROM users ORDER BY created_at DESC`
+    );
+    users.value = rows;
+  } catch (error) {
+    console.error('Failed to load users:', error);
+  }
+}
+
+async function saveOfficeSettings(): Promise<void> {
+  isSaving.value = true;
+  try {
+    const success = await settingsStore.updateMultiple({
+      state_name: officeSettings.value.state_name,
+      office_name: officeSettings.value.office_name,
+      slip_prefix: officeSettings.value.slip_prefix,
+    });
+    if (success) {
+      await audit.update('settings', 'office', officeSettings.value);
+      alert('Settings saved successfully');
+    } else {
+      alert('Failed to save settings');
+    }
+  } catch (error) {
+    console.error('Failed to save settings:', error);
+    alert('Failed to save settings');
+  } finally {
+    isSaving.value = false;
+  }
+}
+
+function openAddUserModal(): void {
+  userForm.value = {
+    full_name: '',
+    username: '',
+    password: '',
+    role: 'viewer',
+    phone: '',
+  };
+  editingUser.value = null;
+  showAddUserModal.value = true;
+}
+
+function openEditUserModal(user: any): void {
+  editingUser.value = user;
+  userForm.value = {
+    full_name: user.full_name,
+    username: user.username,
+    password: '',
+    role: user.role,
+    phone: user.phone || '',
+  };
+  showAddUserModal.value = true;
+}
+
+async function saveUser(): Promise<void> {
+  if (!userForm.value.full_name || !userForm.value.username || (!editingUser.value && !userForm.value.password)) {
+    alert('Please fill in all required fields');
+    return;
+  }
+
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const hashedPassword = userForm.value.password ? crypto.SHA256(userForm.value.password).toString(crypto.enc.Hex) : null;
+
+  try {
+    if (editingUser.value) {
+      // Update user
+      const params = [
+        userForm.value.full_name,
+        userForm.value.role,
+        userForm.value.phone,
+        now,
+        editingUser.value.id,
+      ];
+
+      let sql = `UPDATE users SET full_name = ?, role = ?, phone = ?, updated_at = ?`;
+      if (hashedPassword) {
+        sql += `, password_hash = ?`;
+        params.splice(3, 0, hashedPassword);
+      }
+      sql += ` WHERE id = ?`;
+
+      await db.execute(sql, params);
+      await audit.update('user', editingUser.value.id, userForm.value);
+    } else {
+      // Create user
+      const id = crypto.randomUUID();
+      await db.execute(
+        `INSERT INTO users (id, full_name, username, password_hash, role, phone, is_active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        [id, userForm.value.full_name, userForm.value.username, hashedPassword, userForm.value.role, userForm.value.phone, now, now]
+      );
+      await audit.create('user', id, userForm.value);
+    }
+
+    showAddUserModal.value = false;
+    userForm.value = { full_name: '', username: '', password: '', role: 'viewer', phone: '' };
+    editingUser.value = null;
+    await loadUsers();
+  } catch (error: any) {
+    console.error('Failed to save user:', error);
+    if (error.message?.includes('UNIQUE constraint failed')) {
+      alert('Username already exists');
+    } else {
+      alert('Failed to save user');
+    }
+  }
+}
+
+function confirmResetPassword(userId: string): void {
+  userToReset.value = userId;
+  showResetPasswordModal.value = true;
+}
+
+async function resetUserPassword(): Promise<void> {
+  if (!userToReset.value || !userForm.value.password) return;
+
+  try {
+    const result = await authStore.resetUserPassword(userToReset.value, userForm.value.password);
+    if (result.success) {
+      alert('Password reset successfully');
+      showResetPasswordModal.value = false;
+      userForm.value.password = '';
+      userToReset.value = null;
+    } else {
+      alert('Failed to reset password: ' + (result.error || 'Unknown error'));
+    }
+  } catch (error) {
+    console.error('Failed to reset password:', error);
+    alert('Failed to reset password');
+  }
+}
+
+async function toggleUserActive(user: any): Promise<void> {
+  try {
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    await db.execute(
+      `UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?`,
+      [user.is_active ? 0 : 1, now, user.id]
+    );
+    await audit.update('user', user.id, { is_active: user.is_active ? 0 : 1 });
+    await loadUsers();
+  } catch (error) {
+    console.error('Failed to toggle user:', error);
+    alert('Failed to update user status');
+  }
+}
+
+async function changePassword(): Promise<void> {
+  if (!passwordForm.value.current || !passwordForm.value.new || !passwordForm.value.confirm) {
+    alert('Please fill in all fields');
+    return;
+  }
+  if (passwordForm.value.new !== passwordForm.value.confirm) {
+    alert('New passwords do not match');
+    return;
+  }
+  if (passwordForm.value.new.length < 6) {
+    alert('Password must be at least 6 characters');
+    return;
+  }
+
+  try {
+    const result = await authStore.changePassword(passwordForm.value.current, passwordForm.value.new);
+    if (result.success) {
+      alert('Password changed successfully');
+      passwordForm.value = { current: '', new: '', confirm: '' };
+    } else {
+      alert(result.error || 'Failed to change password');
+    }
+  } catch (error) {
+    console.error('Failed to change password:', error);
+    alert('Failed to change password');
+  }
+}
+
+async function backupDatabase(): Promise<void> {
+  try {
+    backupStatus.value = 'Preparing backup...';
+    // In Tauri, we'd use the dialog plugin to save the file
+    // For now, we'll use the SQL plugin to export
+    await invoke('plugin:sql|execute', {
+      db: 'sqlite:ccb.db',
+      sql: "VACUUM INTO 'ccb_backup.db'",
+      params: [],
+    });
+    backupStatus.value = 'Backup completed successfully';
+  } catch (error) {
+    console.error('Backup failed:', error);
+    backupStatus.value = 'Backup failed';
+  }
+}
+
+// Import invoke for Tauri
+import { invoke } from '@tauri-apps/api/core';
+
+function hashPassword(password: string): string {
+  return crypto.SHA256(password).toString(crypto.enc.Hex);
+}
+
+onMounted(() => {
+  loadData();
+});
+</script>
+
+<template>
+  <div class="p-6 space-y-6">
+    <!-- Header -->
+    <div>
+      <h1 class="text-2xl font-bold text-text-primary">Settings</h1>
+      <p class="text-text-secondary mt-1">Configure office details, manage users, and system preferences</p>
+    </div>
+
+    <!-- Tabs -->
+    <div class="card">
+      <div class="border-b border-border">
+        <nav class="flex gap-1 p-1" aria-label="Settings tabs">
+          <button
+            v-for="tab in tabs"
+            :key="tab.id"
+            @click="activeTab = tab.id"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === tab.id
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <component :is="tab.icon" class="w-4 h-4" />
+            {{ tab.label }}
+          </button>
+        </nav>
+      </div>
+
+      <!-- Office Settings Tab -->
+      <div v-if="activeTab === 'office'" class="p-6 space-y-6">
+        <h2 class="text-lg font-semibold text-text-primary">Office Information</h2>
+        <p class="text-text-secondary">These details appear on acknowledgement slips and reports.</p>
+
+        <form @submit.prevent="saveOfficeSettings" class="space-y-4 max-w-2xl">
+          <div>
+            <label class="label-field">State Name *</label>
+            <input v-model="officeSettings.state_name" type="text" class="input-field" required placeholder="e.g. Kogi State" />
+          </div>
+          <div>
+            <label class="label-field">Office Name *</label>
+            <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Kogi State Office" />
+          </div>
+          <div>
+            <label class="label-field">Slip Prefix *</label>
+            <input v-model="officeSettings.slip_prefix" type="text" class="input-field" required placeholder="e.g. CCB/KOG" />
+            <p class="text-xs text-text-secondary mt-1">Format: PREFIX/YEAR/NUMBER (e.g. CCB/KOG/2027/000001)</p>
+          </div>
+
+          <div class="flex justify-end pt-4 border-t border-border">
+            <button type="submit" :disabled="isSaving" class="btn-primary flex items-center gap-2">
+              <Save class="w-4 h-4" />
+              {{ isSaving ? 'Saving...' : 'Save Settings' }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- User Management Tab -->
+      <div v-if="activeTab === 'users'" class="p-6 space-y-6">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold text-text-primary">User Management</h2>
+          <button @click="openAddUserModal" class="btn-primary flex items-center gap-2">
+            <UserPlus class="w-4 h-4" />
+            Add User
+          </button>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Phone</th>
+                <th>Status</th>
+                <th>Last Login</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="user in users" :key="user.id">
+                <td class="font-medium">{{ user.full_name }}</td>
+                <td>{{ user.username }}</td>
+                <td>
+                  <span class="px-2 py-0.5 rounded text-xs font-medium"
+                    :class="user.role === 'director' ? 'bg-purple-100 text-purple-700' :
+                           user.role === 'admin' ? 'bg-blue-100 text-blue-700' :
+                           user.role === 'registry' ? 'bg-green-100 text-green-700' :
+                           user.role === 'verification' ? 'bg-amber-100 text-amber-700' :
+                           'bg-gray-100 text-gray-700'">
+                    {{ user.role }}
+                  </span>
+                </td>
+                <td>{{ user.phone || '—' }}</td>
+                <td>
+                  <span class="flex items-center gap-1.5">
+                    <span :class="user.is_active ? 'w-2 h-2 rounded-full bg-green-500' : 'w-2 h-2 rounded-full bg-red-500'" />
+                    {{ user.is_active ? 'Active' : 'Inactive' }}
+                  </span>
+                </td>
+                <td>{{ user.last_login_at ? new Date(user.last_login_at).toLocaleDateString('en-GB') : 'Never' }}</td>
+                <td>
+                  <div class="flex items-center gap-1">
+                    <button @click="openEditUserModal(user)" class="btn-ghost p-1.5 text-text-secondary hover:text-blue-600" title="Edit">
+                      <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" /></svg>
+                    </button>
+                    <button @click="confirmResetPassword(user.id)" class="btn-ghost p-1.5 text-text-secondary hover:text-amber-600" title="Reset Password">
+                      <Lock class="w-4 h-4" />
+                    </button>
+                    <button @click="toggleUserActive(user)" class="btn-ghost p-1.5" :class="user.is_active ? 'text-text-secondary hover:text-red-600' : 'text-text-secondary hover:text-green-600'" :title="user.is_active ? 'Deactivate' : 'Activate'">
+                      <UserMinus class="w-4 h-4" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Add/Edit User Modal -->
+        <Modal v-model="showAddUserModal" :title="editingUser ? 'Edit User' : 'Add User'" size="md">
+          <form @submit.prevent="saveUser" class="space-y-4">
+            <div>
+              <label class="label-field">Full Name *</label>
+              <input v-model="userForm.full_name" type="text" class="input-field" required />
+            </div>
+            <div>
+              <label class="label-field">Username *</label>
+              <input v-model="userForm.username" type="text" class="input-field" required :readonly="!!editingUser" />
+              <p v-if="editingUser" class="text-xs text-text-secondary mt-1">Username cannot be changed</p>
+            </div>
+            <div>
+              <label class="label-field">{{ editingUser ? 'New Password (leave blank to keep current)' : 'Password' }} *</label>
+              <input v-model="userForm.password" type="password" class="input-field" :required="!editingUser" autocomplete="new-password" />
+            </div>
+            <div>
+              <label class="label-field">Role *</label>
+              <select v-model="userForm.role" class="input-field" required>
+                <option value="director">Director</option>
+                <option value="admin">Admin</option>
+                <option value="registry">Registry Officer</option>
+                <option value="verification">Verification Officer</option>
+                <option value="viewer">Viewer (Read-only)</option>
+              </select>
+            </div>
+            <div>
+              <label class="label-field">Phone</label>
+              <input v-model="userForm.phone" type="tel" class="input-field" placeholder="+234..." />
+            </div>
+
+            <template #footer>
+              <button type="button" @click="showAddUserModal = false; editingUser = null" class="btn-secondary">Cancel</button>
+              <button type="submit" class="btn-primary">{{ editingUser ? 'Update' : 'Create' }} User</button>
+            </template>
+          </form>
+        </Modal>
+
+        <!-- Reset Password Modal -->
+        <Modal v-model="showResetPasswordModal" title="Reset User Password" size="md">
+          <p class="text-text-secondary">Enter a new password for the selected user.</p>
+          <div class="mt-4">
+            <label class="label-field">New Password *</label>
+            <input v-model="userForm.password" type="password" class="input-field" required autocomplete="new-password" minlength="6" />
+            <p class="text-xs text-text-secondary mt-1">Minimum 6 characters</p>
+          </div>
+          <template #footer>
+            <button @click="showResetPasswordModal = false; userToReset = null" class="btn-secondary">Cancel</button>
+            <button @click="resetUserPassword" class="btn-primary">Reset Password</button>
+          </template>
+        </Modal>
+      </div>
+
+      <!-- Security Tab -->
+      <div v-if="activeTab === 'security'" class="p-6 space-y-6">
+        <h2 class="text-lg font-semibold text-text-primary">Security Settings</h2>
+
+        <div class="card p-6 max-w-md">
+          <h3 class="font-medium text-text-primary mb-4 flex items-center gap-2">
+            <Lock class="w-5 h-5" />
+            Change Password
+          </h3>
+          <form @submit.prevent="changePassword" class="space-y-4">
+            <div>
+              <label class="label-field">Current Password</label>
+              <input v-model="passwordForm.current" type="password" class="input-field" required autocomplete="current-password" />
+            </div>
+            <div>
+              <label class="label-field">New Password</label>
+              <input v-model="passwordForm.new" type="password" class="input-field" required autocomplete="new-password" minlength="6" />
+            </div>
+            <div>
+              <label class="label-field">Confirm New Password</label>
+              <input v-model="passwordForm.confirm" type="password" class="input-field" required autocomplete="new-password" />
+            </div>
+            <button type="submit" class="btn-primary">Change Password</button>
+          </form>
+        </div>
+
+        <div class="card p-6 max-w-md mt-4">
+          <h3 class="font-medium text-text-primary mb-4 flex items-center gap-2">
+            <AlertTriangle class="w-5 h-5" />
+            Password Policy
+          </h3>
+          <ul class="space-y-2 text-sm text-text-secondary">
+            <li class="flex items-center gap-2"><span class="w-5 h-5 rounded-full border border-border flex items-center justify-center text-green-600 text-xs">✓</span> Minimum 6 characters</li>
+            <li class="flex items-center gap-2"><span class="w-5 h-5 rounded-full border border-border flex items-center justify-center text-green-600 text-xs">✓</span> SHA-256 hashing (Phase 1)</li>
+            <li class="flex items-center gap-2"><span class="w-5 h-5 rounded-full border border-border flex items-center justify-center text-amber-600 text-xs">!</span> bcrypt/Argon2 planned for Phase 2</li>
+            <li class="flex items-center gap-2"><span class="w-5 h-5 rounded-full border border-border flex items-center justify-center text-amber-600 text-xs">!</span> Password expiry policy planned for Phase 2</li>
+            <li class="flex items-center gap-2"><span class="w-5 h-5 rounded-full border border-border flex items-center justify-center text-amber-600 text-xs">!</span> Two-factor authentication planned for Phase 2</li>
+          </ul>
+        </div>
+      </div>
+
+      <!-- Backup Tab -->
+      <div v-if="activeTab === 'backup'" class="p-6 space-y-6">
+        <h2 class="text-lg font-semibold text-text-primary">Database Backup</h2>
+        <p class="text-text-secondary">Create a backup of the SQLite database file.</p>
+
+        <div class="card p-6 max-w-md">
+          <button
+            @click="backupDatabase"
+            :disabled="backupStatus === 'Preparing backup...'"
+            class="btn-primary w-full flex items-center justify-center gap-2"
+          >
+            <Download class="w-4 h-4" />
+            {{ backupStatus || 'Create Backup' }}
+          </button>
+          <p v-if="backupStatus" class="text-sm mt-3 text-center" :class="backupStatus.includes('failed') ? 'text-red-600' : 'text-green-600'">
+            {{ backupStatus }}
+          </p>
+          <p class="text-xs text-text-secondary mt-4 text-center">
+            Backup creates a copy of the database file (ccb.db) including all organizations, declarants, declarations, users, settings, and audit logs.
+          </p>
+        </div>
+      </div>
+
+      <!-- About Tab -->
+      <div v-if="activeTab === 'about'" class="p-6 space-y-6">
+        <div class="card p-6 max-w-md">
+          <div class="text-center mb-6">
+            <div class="w-20 h-20 rounded-xl bg-primary flex items-center justify-center mx-auto mb-4">
+              <Shield class="w-10 h-10 text-white" />
+            </div>
+            <h2 class="text-xl font-bold text-text-primary">CCB State Office Management System</h2>
+            <p class="text-text-secondary mt-1">Version 1.0.0</p>
+          </div>
+
+          <div class="space-y-4 text-sm">
+            <div class="flex justify-between py-2 border-b border-border">
+              <span class="text-text-secondary">Application</span>
+              <span class="font-medium">CCB Kogi State Office</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-border">
+              <span class="text-text-secondary">Version</span>
+              <span class="font-medium">1.0.0 (Phase 1 MVP)</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-border">
+              <span class="text-text-secondary">License</span>
+              <span class="font-medium text-amber-600">Trial</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-border">
+              <span class="text-text-secondary">Framework</span>
+              <span class="font-medium">Tauri 2 + Vue 3</span>
+            </div>
+            <div class="flex justify-between py-2 border-b border-border">
+              <span class="text-text-secondary">Database</span>
+              <span class="font-medium">SQLite</span>
+            </div>
+            <div class="flex justify-between py-2">
+              <span class="text-text-secondary">Build Date</span>
+              <span class="font-medium">{{ new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) }}</span>
+            </div>
+          </div>
+
+          <div class="mt-6 p-4 bg-gray-50 rounded-lg text-xs text-text-secondary">
+            <p class="font-medium mb-2">Phase 1 Features:</p>
+            <ul class="space-y-1 list-disc list-inside">
+              <li>Organization (MDA) Management</li>
+              <li>Declarant Management with Excel Import</li>
+              <li>Declaration Receiving & Slip Generation</li>
+              <li>QR Code Acknowledgement Slips (A5)</li>
+              <li>Defaulters Tracking & Reporting</li>
+              <li>Role-based Access Control</li>
+              <li>Audit Logging</li>
+            </ul>
+            <p class="mt-3 font-medium">Planned for Phase 2:</p>
+            <ul class="space-y-1 list-disc list-inside">
+              <li>Verification Visits & Activities</li>
+              <li>Asset Declaration Form Activation</li>
+              <li>Advanced Reporting & Analytics</li>
+              <li>Multi-state Sync & Cloud Backup</li>
+              <li>Enhanced Security (bcrypt, 2FA)</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

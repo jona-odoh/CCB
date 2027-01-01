@@ -1,0 +1,403 @@
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import { db } from '@/services/db';
+import { audit } from '@/services/audit';
+import { router } from '@/router';
+import {
+  Users,
+  ArrowLeft,
+  FileText,
+  Plus,
+  Calendar,
+  Clock,
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  Edit,
+  ChevronDown,
+} from 'lucide-vue-next';
+
+const route = useRoute();
+const authStore = useAuthStore();
+const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
+
+const declarantId = route.params.id as string;
+const isLoading = ref(false);
+const declarant = ref<any>(null);
+const declarations = ref<any[]>([]);
+const organizations = ref<any[]>([]);
+const showReceiveModal = ref(false);
+const receiveForm = ref({
+  declarant_id: '',
+  organization_id: '',
+  declaration_type: 'periodic',
+  form_serial_number: '',
+  date_issued: '',
+  date_submitted: new Date().toISOString().slice(0, 10),
+  notes: '',
+});
+
+const stats = computed(() => {
+  if (!declarant.value) return { total: 0, submitted: 0, pending: 0 };
+  const total = declarations.value.length;
+  const submitted = declarations.value.filter(d => d.verification_status === 'verified').length;
+  const pending = declarations.value.filter(d => d.verification_status === 'pending').length;
+  return { total, submitted, pending };
+});
+
+async function loadDeclarant(): Promise<void> {
+  isLoading.value = true;
+  try {
+    const decl = await db.selectOne(
+      `SELECT d.*, o.name as organization_name
+       FROM declarants d
+       JOIN organizations o ON o.id = d.organization_id
+       WHERE d.id = ? AND d.deleted_at IS NULL`,
+      [declarantId]
+    );
+    if (!decl) {
+      router.push('/declarants');
+      return;
+    }
+    declarant.value = decl;
+
+    const decls = await db.select(
+      `SELECT * FROM declarations WHERE declarant_id = ? ORDER BY date_submitted DESC`,
+      [declarantId]
+    );
+    declarations.value = decls;
+
+    const orgs = await db.select(
+      `SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name`
+    );
+    organizations.value = orgs;
+
+    // Pre-fill receive form
+    receiveForm.value.declarant_id = decl.id;
+    receiveForm.value.organization_id = decl.organization_id;
+  } catch (error) {
+    console.error('Failed to load declarant:', error);
+    router.push('/declarants');
+  } finally {
+    isLoading.value = false;
+  }
+}
+
+function openReceiveModal(): void {
+  if (!declarant.value) return;
+  receiveForm.value = {
+    declarant_id: declarant.value.id,
+    organization_id: declarant.value.organization_id,
+    declaration_type: 'periodic',
+    form_serial_number: '',
+    date_issued: '',
+    date_submitted: new Date().toISOString().slice(0, 10),
+    notes: '',
+  };
+  showReceiveModal.value = true;
+}
+
+async function handleReceiveDeclaration(): Promise<void> {
+  const slipService = await import('@/services/slip');
+  const slipNumber = await slipService.generateSlipNumber();
+  const officeName = await slipService.getOfficeName();
+
+  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const nextDueDate = receiveForm.value.declaration_type !== 'exit'
+    ? slipService.addYears(receiveForm.value.date_submitted, 4)
+    : null;
+
+  const declarationId = crypto.randomUUID();
+
+  try {
+    await db.transaction([
+      {
+        sql: `INSERT INTO declarations (
+          id, declarant_id, organization_id, declaration_type, form_serial_number,
+          slip_number, date_issued, date_submitted, received_by_user_id, received_by_name,
+          verification_status, next_due_date, notes, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        params: [
+          declarationId,
+          receiveForm.value.declarant_id,
+          receiveForm.value.organization_id,
+          receiveForm.value.declaration_type,
+          receiveForm.value.form_serial_number,
+          slipNumber,
+          receiveForm.value.date_issued,
+          receiveForm.value.date_submitted,
+          authStore.user?.id,
+          authStore.user?.full_name,
+          nextDueDate,
+          receiveForm.value.notes,
+          now,
+          now,
+        ],
+      },
+      {
+        sql: `UPDATE declarants SET status = 'submitted', updated_at = ? WHERE id = ?`,
+        params: [now, receiveForm.value.declarant_id],
+      },
+    ]);
+
+    await audit.create('declaration', declarationId, {
+      slipNumber,
+      declarantName: declarant.value?.full_name,
+      declarationType: receiveForm.value.declaration_type,
+    });
+
+    showReceiveModal.value = false;
+    await loadDeclarant();
+
+    // Open slip preview
+    const slipData = {
+      slipNumber,
+      dateReceived: receiveForm.value.date_submitted,
+      declarantName: declarant.value?.full_name,
+      staffId: declarant.value?.staff_id || '',
+      rank: declarant.value?.rank || '',
+      gradeLevel: declarant.value?.grade_level || '',
+      organization: declarant.value?.organization_name,
+      department: declarant.value?.department || '',
+      declarationType: receiveForm.value.declaration_type,
+      formSerialNumber: receiveForm.value.form_serial_number,
+      nextDueDate,
+      receivedBy: authStore.user?.full_name || '',
+      officeName,
+    };
+
+    // We'll emit an event to show the slip preview
+    window.dispatchEvent(new CustomEvent('show-slip-preview', { detail: slipData }));
+  } catch (error) {
+    console.error('Failed to receive declaration:', error);
+    alert('Failed to receive declaration. Please try again.');
+  }
+}
+
+function formatDate(dateStr: string): string {
+  if (!dateStr) return '—';
+  return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function getStatusClass(status: string): string {
+  switch (status) {
+    case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
+    case 'verified': return 'bg-status-verified-bg text-status-verified-text';
+    case 'not_submitted': return 'bg-status-not_submitted-bg text-status-not_submitted-text';
+    case 'overdue': return 'bg-status-overdue-bg text-status-overdue-text';
+    case 'queried': return 'bg-status-queried-bg text-status-queried-text';
+    case 'cleared': return 'bg-status-cleared-bg text-status-cleared-text';
+    default: return 'bg-gray-100 text-gray-600';
+  }
+}
+
+function getVerificationStatusClass(status: string): string {
+  switch (status) {
+    case 'verified': return 'bg-status-verified-bg text-status-verified-text';
+    case 'queried': return 'bg-status-queried-bg text-status-queried-text';
+    default: return 'bg-status-overdue-bg text-status-overdue-text';
+  }
+}
+
+function formatDeclarationType(type: string): string {
+  switch (type) {
+    case 'entry': return 'Entry (4 Years)';
+    case 'periodic': return 'Periodic (4 Years)';
+    case 'exit': return 'Exit';
+    default: return type;
+  }
+}
+
+function goBack(): void {
+  router.push('/declarants');
+}
+
+onMounted(() => {
+  loadDeclarant();
+});
+</script>
+
+<template>
+  <div class="p-6 space-y-6">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+      <div class="flex items-center gap-4">
+        <button @click="goBack" class="btn-secondary p-2">
+          <ArrowLeft class="w-4 h-4" />
+        </button>
+        <div v-if="declarant">
+          <div class="w-14 h-14 rounded-xl bg-primary flex items-center justify-center">
+            <Users class="w-8 h-8 text-white" />
+          </div>
+          <div>
+            <h1 class="text-2xl font-bold text-text-primary">{{ declarant.full_name }}</h1>
+            <p class="text-text-secondary">{{ declarant.organization_name }}</p>
+            <div class="flex items-center gap-3 mt-2 text-sm">
+              <span v-if="declarant.staff_id" class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">
+                Staff ID: {{ declarant.staff_id }}
+              </span>
+              <span class="px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-700">
+                {{ declarant.rank || '—' }} / {{ declarant.grade_level || '—' }}
+              </span>
+              <span :class="['status-pill', getStatusClass(declarant.status)]">
+                {{ declarant.status.replace('_', ' ') }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div v-if="declarant && canManage" class="flex items-center gap-2">
+        <button @click="openReceiveModal" class="btn-primary flex items-center gap-2">
+          <Plus class="w-4 h-4" />
+          Receive Declaration
+        </button>
+      </div>
+    </div>
+
+    <!-- Profile Info -->
+    <div v-if="declarant" class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="card p-4">
+        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Contact</p>
+        <div class="mt-2 space-y-1 text-sm">
+          <p class="flex items-center gap-2 text-text-primary">
+            <span class="w-5 text-center"><span class="text-text-secondary">📞</span></span>
+            {{ declarant.phone || 'Not provided' }}
+          </p>
+          <p class="flex items-center gap-2 text-text-secondary">
+            <span class="w-5 text-center"><span class="text-text-secondary">✉️</span></span>
+            {{ declarant.email || 'Not provided' }}
+          </p>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Service Details</p>
+        <div class="mt-2 space-y-1 text-sm">
+          <p class="flex items-center gap-2 text-text-primary">
+            <span class="w-5 text-center"><Calendar class="w-4 h-4 text-text-secondary" /></span>
+            Assumed: {{ formatDate(declarant.date_of_assumption) }}
+          </p>
+          <p class="flex items-center gap-2 text-text-secondary">
+            <span class="w-5 text-center"><Clock class="w-4 h-4" /></span>
+            Due: {{ formatDate(declarant.date_due_for_declaration) }}
+          </p>
+          <p class="flex items-center gap-2 text-text-secondary">
+            <span class="w-5 text-center"><span class="text-text-secondary">📅</span></span>
+            Cycle: {{ declarant.declaration_cycle_year || '—' }}
+          </p>
+        </div>
+      </div>
+
+      <div class="card p-4">
+        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Department</p>
+        <p class="text-text-primary mt-2">{{ declarant.department || 'Not specified' }}</p>
+      </div>
+    </div>
+
+    <!-- Declaration History -->
+    <div v-if="declarant" class="card">
+      <div class="p-4 border-b border-border flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-text-primary">Declaration History ({{ declarations.length }})</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Slip Number</th>
+              <th>Type</th>
+              <th>Date Submitted</th>
+              <th>Received By</th>
+              <th>Verification</th>
+              <th>Next Due</th>
+              <th class="w-24">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="isLoading" v-for="i in 3" :key="i" class="animate-pulse">
+              <td colspan="7"><div class="h-12 bg-gray-100" /></td>
+            </tr>
+            <tr v-else-if="declarations.length === 0">
+              <td colspan="7" class="px-4 py-8 text-center text-text-secondary">
+                <FileText class="w-12 h-12 mx-auto text-gray-300 mb-2" />
+                <p>No declarations yet</p>
+              </td>
+            </tr>
+            <tr v-else v-for="decl in declarations" :key="decl.id">
+              <td class="font-mono text-sm text-primary">{{ decl.slip_number }}</td>
+              <td>{{ formatDeclarationType(decl.declaration_type) }}</td>
+              <td>{{ formatDate(decl.date_submitted) }}</td>
+              <td>{{ decl.received_by_name }}</td>
+              <td>
+                <span :class="['status-pill', getVerificationStatusClass(decl.verification_status)]">
+                  {{ decl.verification_status }}
+                </span>
+              </td>
+              <td>{{ formatDate(decl.next_due_date) }}</td>
+              <td>
+                <button
+                  class="btn-ghost p-1.5 text-primary hover:bg-green-50"
+                  @click="$emit('reprint-slip', decl)"
+                  title="Reprint Slip"
+                >
+                  <Eye class="w-4 h-4" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Receive Declaration Modal -->
+    <Modal v-model="showReceiveModal" title="Receive Declaration" size="lg">
+      <form @submit.prevent="handleReceiveDeclaration" class="space-y-4">
+        <div v-if="declarant" class="p-3 bg-green-50 border border-green-200 rounded-lg">
+          <p class="text-sm font-medium text-green-800">{{ declarant.full_name }}</p>
+          <p class="text-xs text-green-700">{{ declarant.organization_name }} · {{ declarant.staff_id || 'No Staff ID' }}</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="label-field">Declaration Type *</label>
+            <select v-model="receiveForm.declaration_type" class="input-field" required>
+              <option value="entry">Entry (New Officer)</option>
+              <option value="periodic">Periodic (4-Year Cycle)</option>
+              <option value="exit">Exit (Leaving Service)</option>
+            </select>
+          </div>
+          <div>
+            <label class="label-field">Form Serial Number</label>
+            <input v-model="receiveForm.form_serial_number" type="text" class="input-field" placeholder="Optional: from physical form" />
+          </div>
+          <div>
+            <label class="label-field">Date Issued</label>
+            <input v-model="receiveForm.date_issued" type="date" class="input-field" />
+          </div>
+          <div>
+            <label class="label-field">Date Submitted *</label>
+            <input v-model="receiveForm.date_submitted" type="date" class="input-field" required />
+          </div>
+        </div>
+
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="receiveForm.notes" rows="3" class="input-field" placeholder="Any additional notes" />
+        </div>
+
+        <template #footer>
+          <button type="button" @click="showReceiveModal = false" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">
+            <Plus class="w-4 h-4 mr-1" />
+            Submit & Generate Slip
+          </button>
+        </template>
+      </form>
+    </Modal>
+  </div>
+</template>

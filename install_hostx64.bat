@@ -1,0 +1,2 @@
+@echo off
+"C:\xampp\htdocs\CCB\vs_buildtools.exe" --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --noUpdateInstaller --installPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" --add Microsoft.VisualStudio.Component.VC.Tools.HostX64.x64
