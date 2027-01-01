@@ -42,7 +42,8 @@ export const useAuthStore = defineStore('auth', () => {
         } else {
           logout();
         }
-      } catch {
+      } catch (err) {
+        console.error('initAuth error:', err);
         logout();
       }
     }
@@ -95,7 +96,7 @@ export const useAuthStore = defineStore('auth', () => {
       return true;
     } catch (err) {
       console.error('Login error:', err);
-      error.value = 'Login failed. Please try again.';
+      error.value = String(err?.message || err);
       return false;
     } finally {
       isLoading.value = false;

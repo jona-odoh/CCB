@@ -17,13 +17,20 @@ async function handleLogin() {
   error.value = '';
   isLoading.value = true;
 
-  const success = await authStore.login(username.value, password.value);
+  try {
+    const success = await authStore.login(username.value, password.value);
 
-  if (success) {
-    router.push('/');
+    if (!success) {
+      error.value = authStore.error || 'Login failed';
+    } else {
+      router.push('/');
+    }
+  } catch (err) {
+    console.error('Login error:', err);
+    error.value = String(err?.message || err);
+  } finally {
+    isLoading.value = false;
   }
-
-  isLoading.value = false;
 }
 
 function togglePasswordVisibility() {

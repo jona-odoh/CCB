@@ -4,7 +4,7 @@ import * as crypto from 'crypto-js';
 
 class DatabaseService {
   static #instance = null;
-  #initialized = false;
+  #loadPromise = null;
 
   constructor() {}
 
@@ -15,13 +15,21 @@ class DatabaseService {
     return DatabaseService.#instance;
   }
 
-  async init() {
-    if (this.#initialized) return;
-    // The database is initialized by Tauri plugin on app startup
-    this.#initialized = true;
+  async #ensureLoaded() {
+    if (!this.#loadPromise) {
+      this.#loadPromise = invoke('plugin:sql|load', { db: 'sqlite:ccb.db' });
+    }
+    try {
+      await this.#loadPromise;
+    } catch (error) {
+      // Reset promise so it can retry on next call
+      this.#loadPromise = null;
+      throw error;
+    }
   }
 
   async execute(sql, params = []) {
+    await this.#ensureLoaded();
     try {
       const result = await invoke('plugin:sql|execute', {
         db: 'sqlite:ccb.db',
@@ -36,6 +44,7 @@ class DatabaseService {
   }
 
   async select(sql, params = []) {
+    await this.#ensureLoaded();
     try {
       const result = await invoke('plugin:sql|select', {
         db: 'sqlite:ccb.db',
