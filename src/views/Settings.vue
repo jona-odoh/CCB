@@ -261,14 +261,8 @@ async function changePassword() {
 async function backupDatabase() {
   try {
     backupStatus.value = 'Preparing backup...';
-    // In Tauri, we'd use the dialog plugin to save the file
-    // For now, we'll use the SQL plugin to export
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('plugin:sql|execute', {
-      db: 'sqlite:ccb.db',
-      sql: "VACUUM INTO 'ccb_backup.db'",
-      params: [],
-    });
+    // Use db service to ensure DB is loaded
+    await db.execute("VACUUM INTO 'ccb_backup.db'", []);
     backupStatus.value = 'Backup completed successfully';
   } catch (error) {
     console.error('Backup failed:', error);

@@ -33,8 +33,8 @@ class DatabaseService {
     try {
       const result = await invoke('plugin:sql|execute', {
         db: 'sqlite:ccb.db',
-        sql,
-        params,
+        query: sql,
+        values: params,
       });
       return result;
     } catch (error) {
@@ -48,8 +48,8 @@ class DatabaseService {
     try {
       const result = await invoke('plugin:sql|select', {
         db: 'sqlite:ccb.db',
-        sql,
-        params,
+        query: sql,
+        values: params,
       });
       return result || [];
     } catch (error) {
