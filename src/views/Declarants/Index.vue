@@ -20,6 +20,9 @@ import {
   Trash2,
   ChevronDown,
   AlertTriangle,
+  Building2,
+  MapPin,
+  Layers,
 } from 'lucide-vue-next';
 import { useSettingsStore } from '@/stores/settings';
 
@@ -33,9 +36,12 @@ const searchQuery = ref('');
 const orgFilter = ref('');
 const statusFilter = ref('');
 const cycleFilter = ref('');
+const lgaFilter = ref('');
+const categoryFilter = ref('');
 const organizations = ref([]);
 const declarants = ref([]);
 const years = ref([]);
+const availableLgas = ref([]);
 
 const showAddModal = ref(false);
 const showEditModal = ref(false);
@@ -73,6 +79,7 @@ const columns = [
   { key: 'rank_gl', label: 'Rank / GL', sortable: false },
   { key: 'organization_name', label: 'Organization', sortable: true },
   { key: 'phone', label: 'Phone', sortable: false },
+  { key: 'date_of_assumption', label: 'Date of Assumption', sortable: true },
   { key: 'date_due_for_declaration', label: 'Due Date', sortable: true },
   { key: 'status', label: 'Status', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
@@ -100,11 +107,19 @@ async function loadData() {
     );
     years.value = yearRows.map(r => r.declaration_cycle_year).filter(Boolean);
 
+    // Load available LGAs from organizations
+    const lgaRows = await db.select(
+      `SELECT DISTINCT lga FROM organizations WHERE deleted_at IS NULL AND lga IS NOT NULL AND lga != '' ORDER BY lga`
+    );
+    availableLgas.value = lgaRows.map(r => r.lga);
+
     // Build query
     let sql = `
       SELECT
         d.*,
-        o.name as organization_name
+        o.name as organization_name,
+        o.lga as organization_lga,
+        o.category as organization_category
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
       WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
@@ -126,6 +141,14 @@ async function loadData() {
     if (cycleFilter.value) {
       sql += ` AND d.declaration_cycle_year = ?`;
       params.push(cycleFilter.value);
+    }
+    if (categoryFilter.value) {
+      sql += ` AND o.category = ?`;
+      params.push(categoryFilter.value);
+    }
+    if (lgaFilter.value) {
+      sql += ` AND o.lga = ?`;
+      params.push(lgaFilter.value);
     }
 
     sql += ` ORDER BY d.full_name`;
@@ -448,6 +471,35 @@ function exportDefaulters() {
   XLSX.writeFile(wb, `Defaulters_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
+function exportAllDeclarants() {
+  if (declarants.value.length === 0) {
+    alert('No declarants to export');
+    return;
+  }
+
+  const data = declarants.value.map(d => ({
+    'Full Name': d.full_name,
+    'Staff ID': d.staff_id || '',
+    'Rank': d.rank || '',
+    'Grade Level': d.grade_level || '',
+    'Department': d.department || '',
+    'Organization': d.organization_name,
+    'Phone': d.phone || '',
+    'Email': d.email || '',
+    'Date of Assumption': d.date_of_assumption || '',
+    'Due Date': d.date_due_for_declaration || '',
+    'Cycle Year': d.declaration_cycle_year || '',
+    'Status': d.status.replace('_', ' '),
+    'Category': d.organization_category || '',
+    'LGA': d.organization_lga || '',
+  }));
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb, ws, 'All Declarants');
+  XLSX.writeFile(wb, `All_Declarants_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
 function getStatusClass(status) {
   switch (status) {
     case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
@@ -495,6 +547,10 @@ onMounted(() => {
           <Download class="w-4 h-4" />
           Export Defaulters
         </button>
+        <button @click="exportAllDeclarants" class="btn-secondary flex items-center gap-2">
+          <FileSpreadsheet class="w-4 h-4" />
+          Export All
+        </button>
       </div>
     </div>
 
@@ -527,6 +583,16 @@ onMounted(() => {
           <option value="">All Years</option>
           <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
         </select>
+        <select v-model="categoryFilter" @change="loadData" class="input-field w-36">
+          <option value="">All Categories</option>
+          <option value="LGPO">LGPO</option>
+          <option value="SPO">SPO</option>
+          <option value="FPO">FPO</option>
+        </select>
+        <select v-model="lgaFilter" @change="loadData" class="input-field w-40">
+          <option value="">All LGAs</option>
+          <option v-for="lga in availableLgas" :key="lga" :value="lga">{{ lga }}</option>
+        </select>
       </div>
     </div>
 
@@ -553,6 +619,9 @@ onMounted(() => {
         </template>
         <template #phone="{ row }">
           <span>{{ row.phone || '—' }}</span>
+        </template>
+        <template #date_of_assumption="{ row }">
+          <span>{{ formatDate(row.date_of_assumption) }}</span>
         </template>
         <template #date_due_for_declaration="{ row }">
           <span>{{ formatDate(row.date_due_for_declaration) }}</span>

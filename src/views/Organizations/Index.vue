@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import {
@@ -20,6 +21,8 @@ import {
   Phone,
   Mail,
   ChevronDown,
+  Download,
+  FileSpreadsheet,
 } from 'lucide-vue-next';
 import { useSettingsStore } from '@/stores/settings';
 import { previewReference } from '@/services/slip';
@@ -33,6 +36,8 @@ const isLoading = ref(false);
 const searchQuery = ref('');
 const typeFilter = ref('');
 const levelFilter = ref('');
+const lgaFilter = ref('');
+const categoryFilter = ref('');
 const organizations = ref([]);
 const showAddModal = ref(false);
 const showEditModal = ref(false);
@@ -62,6 +67,14 @@ const orgTypes = ['Ministry', 'Agency', 'Parastatal', 'LGA', 'School', 'Judiciar
 const orgLevels = ['Federal', 'State', 'LGA'];
 
 const categories = ['LGPO', 'SPO', 'FPO'];
+const availableLgas = computed(() => {
+  const lgas = new Set();
+  organizations.value.forEach(o => {
+    if (o.lga) lgas.add(o.lga);
+  });
+  return Array.from(lgas).sort();
+});
+
 const columns = [
   { key: 'name', label: 'Name', sortable: true },
   { key: 'type', label: 'Type', sortable: true },
@@ -109,6 +122,14 @@ async function loadOrganizations() {
       sql += ` AND o.level = ?`;
       params.push(levelFilter.value);
     }
+    if (categoryFilter.value) {
+      sql += ` AND o.category = ?`;
+      params.push(categoryFilter.value);
+    }
+    if (lgaFilter.value) {
+      sql += ` AND o.lga = ?`;
+      params.push(lgaFilter.value);
+    }
 
     sql += ` GROUP BY o.id ORDER BY o.name`;
 
@@ -119,6 +140,38 @@ async function loadOrganizations() {
   } finally {
     isLoading.value = false;
   }
+}
+
+function exportOrganizations() {
+  if (organizations.value.length === 0) {
+    alert('No organizations to export');
+    return;
+  }
+
+  const data = organizations.value.map(o => ({
+    'Name': o.name,
+    'Short Name': o.short_name || '',
+    'Type': o.type,
+    'Level': o.level,
+    'Category': o.category || '',
+    'Code': o.code || '',
+    'LGA': o.lga || '',
+    'Address': o.address || '',
+    'Head Name': o.head_name || '',
+    'Head Phone': o.head_phone || '',
+    'Desk Officer': o.desk_officer_name || '',
+    'Desk Officer Phone': o.desk_officer_phone || '',
+    'Desk Officer Email': o.desk_officer_email || '',
+    'Staff Strength': o.staff_strength || 0,
+    'Declarants': o.declarants_count || 0,
+    'Submitted %': o.submitted_pct || 0,
+    'Notes': o.notes || '',
+  }));
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb, ws, 'Organizations');
+  XLSX.writeFile(wb, `Organizations_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function openAddModal() {
@@ -275,14 +328,20 @@ onMounted(() => {
         <h1 class="text-2xl font-bold text-text-primary">Organizations (MDAs)</h1>
         <p class="text-text-secondary mt-1">Manage Ministries, Departments, and Agencies</p>
       </div>
-      <button
-        v-if="canManage"
-        @click="openAddModal"
-        class="btn-primary flex items-center gap-2"
-      >
-        <Plus class="w-4 h-4" />
-        Add Organization
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button @click="exportOrganizations" class="btn-secondary flex items-center gap-2">
+          <Download class="w-4 h-4" />
+          Export to Excel
+        </button>
+        <button
+          v-if="canManage"
+          @click="openAddModal"
+          class="btn-primary flex items-center gap-2"
+        >
+          <Plus class="w-4 h-4" />
+          Add Organization
+        </button>
+      </div>
     </div>
 
     <!-- Filters -->
@@ -302,9 +361,13 @@ onMounted(() => {
           <option value="">All Types</option>
           <option v-for="t in orgTypes" :key="t" :value="t">{{ t }}</option>
         </select>
-        <select v-model="levelFilter" @change="loadOrganizations" class="input-field w-36">
-          <option value="">All Levels</option>
-          <option v-for="l in orgLevels" :key="l" :value="l">{{ l }}</option>
+        <select v-model="categoryFilter" @change="loadOrganizations" class="input-field w-40">
+          <option value="">All Categories</option>
+          <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
+        </select>
+        <select v-model="lgaFilter" @change="loadOrganizations" class="input-field w-40">
+          <option value="">All LGAs</option>
+          <option v-for="lga in availableLgas" :key="lga" :value="lga">{{ lga }}</option>
         </select>
       </div>
     </div>

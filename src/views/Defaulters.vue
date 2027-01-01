@@ -15,6 +15,10 @@ import {
   Eye,
   Building2,
   ChevronDown,
+  Calendar,
+  MapPin,
+  Layers,
+  Clock,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -25,9 +29,12 @@ const isLoading = ref(false);
 const searchQuery = ref('');
 const orgFilter = ref('');
 const cycleFilter = ref('');
+const categoryFilter = ref('');
+const lgaFilter = ref('');
 const organizations = ref([]);
 const defaulters = ref([]);
 const years = ref([]);
+const availableLgas = ref([]);
 
 const columns = [
   { key: 'full_name', label: 'Full Name', sortable: true },
@@ -55,11 +62,24 @@ async function loadData() {
     );
     years.value = yearRows.map(r => r.declaration_cycle_year).filter(Boolean);
 
+    // Load available LGAs from organizations
+    const lgaRows = await db.select(
+      `SELECT DISTINCT lga FROM organizations WHERE deleted_at IS NULL AND lga IS NOT NULL AND lga != '' ORDER BY lga`
+    );
+    availableLgas.value = lgaRows.map(r => r.lga);
+
     // Load defaulters
     let sql = `
       SELECT
         d.*,
-        o.name as organization_name
+        o.name as organization_name,
+        o.category as organization_category,
+        o.lga as organization_lga,
+        (
+          SELECT MAX(date_submitted)
+          FROM declarations decl
+          WHERE decl.declarant_id = d.id
+        ) as last_declaration_date
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
       WHERE d.status = 'not_submitted' AND d.deleted_at IS NULL AND o.deleted_at IS NULL
@@ -78,11 +98,28 @@ async function loadData() {
       sql += ` AND d.declaration_cycle_year = ?`;
       params.push(cycleFilter.value);
     }
+    if (categoryFilter.value) {
+      sql += ` AND o.category = ?`;
+      params.push(categoryFilter.value);
+    }
+    if (lgaFilter.value) {
+      sql += ` AND o.lga = ?`;
+      params.push(lgaFilter.value);
+    }
 
     sql += ` ORDER BY o.name, d.full_name`;
 
     const rows = await db.select(sql, params);
-    defaulters.value = rows;
+
+    // Compute days overdue for each defaulter
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    defaulters.value = rows.map(d => ({
+      ...d,
+      days_overdue: d.date_due_for_declaration
+        ? Math.max(0, Math.floor((today - new Date(d.date_due_for_declaration + 'T00:00:00')) / (1000 * 60 * 60 * 24)))
+        : 0,
+    }));
   } catch (error) {
     console.error('Failed to load defaulters:', error);
   } finally {
@@ -196,7 +233,7 @@ function printDefaultersList() {
       <table>
         <thead>
           <tr class="mda-header">
-            <td colspan="8">${mda} (${decls.length} defaulters)</td>
+            <td colspan="10">${mda} (${decls.length} defaulters)</td>
           </tr>
           <tr>
             <th>S/N</th>
@@ -207,6 +244,8 @@ function printDefaultersList() {
             <th>Phone</th>
             <th>Due Date</th>
             <th>Cycle Year</th>
+            <th>Days Overdue</th>
+            <th>Last Declaration</th>
           </tr>
         </thead>
         <tbody>
@@ -223,6 +262,8 @@ function printDefaultersList() {
           <td>${d.phone || '—'}</td>
           <td>${d.date_due_for_declaration ? new Date(d.date_due_for_declaration + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
           <td>${d.declaration_cycle_year || '—'}</td>
+          <td>${d.days_overdue || 0}</td>
+          <td>${d.last_declaration_date ? new Date(d.last_declaration_date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
         </tr>
       `;
     });
@@ -303,6 +344,16 @@ onMounted(() => {
           <option value="">All Years</option>
           <option v-for="y in years" :key="y" :value="y">{{ y }}</option>
         </select>
+        <select v-model="categoryFilter" @change="loadData" class="input-field w-36">
+          <option value="">All Categories</option>
+          <option value="LGPO">LGPO</option>
+          <option value="SPO">SPO</option>
+          <option value="FPO">FPO</option>
+        </select>
+        <select v-model="lgaFilter" @change="loadData" class="input-field w-40">
+          <option value="">All LGAs</option>
+          <option v-for="lga in availableLgas" :key="lga" :value="lga">{{ lga }}</option>
+        </select>
       </div>
     </div>
 
@@ -368,6 +419,12 @@ onMounted(() => {
         </template>
         <template #date_due_for_declaration="{ row }">
           <span>{{ formatDate(row.date_due_for_declaration) }}</span>
+        </template>
+        <template #days_overdue="{ row }">
+          <span class="font-medium text-red-600">{{ row.days_overdue || 0 }}</span>
+        </template>
+        <template #last_declaration_date="{ row }">
+          <span>{{ formatDate(row.last_declaration_date) }}</span>
         </template>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">

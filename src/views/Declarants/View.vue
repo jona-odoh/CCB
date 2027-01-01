@@ -17,6 +17,7 @@ import {
   Eye,
   Edit,
   ChevronDown,
+  UserCheck,
 } from 'lucide-vue-next';
 import { generateReference, generateQRCode, getOfficeName, formatDateForSlip, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault, formatReceivedDate, numberToWords } from '@/services/slip';
 
@@ -28,6 +29,7 @@ const declarantId = route.params.id;
 const isLoading = ref(false);
 const declarant = ref(null);
 const declarations = ref([]);
+const verifications = ref([]);
 const organizations = ref([]);
 const showReceiveModal = ref(false);
 const receiveForm = ref({
@@ -70,6 +72,13 @@ async function loadDeclarant() {
       [declarantId]
     );
     declarations.value = decls;
+
+    // Load verifications
+    const vers = await db.select(
+      `SELECT * FROM verifications WHERE declarant_id = ? ORDER BY verified_date DESC`,
+      [declarantId]
+    );
+    verifications.value = vers;
 
     const orgs = await db.select(
       `SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name`
@@ -271,6 +280,14 @@ onMounted(() => {
           <Plus class="w-4 h-4" />
           Receive Declaration
         </button>
+        <button
+          @click="router.push({ name: 'VerificationDue', query: { declarant: declarant.id } })"
+          class="btn-secondary flex items-center gap-2"
+          title="Record 4-Year Verification"
+        >
+          <UserCheck class="w-4 h-4" />
+          Record Verification
+        </button>
       </div>
     </div>
 
@@ -368,6 +385,52 @@ onMounted(() => {
                 </button>
               </td>
             </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Verification History -->
+    <div v-if="declarant" class="card">
+      <div class="p-4 border-b border-border flex items-center justify-between">
+        <h2 class="text-lg font-semibold text-text-primary">Verification History ({{ verifications.length }})</h2>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr>
+              <th>Verified Date</th>
+              <th>Verified By</th>
+              <th>Result</th>
+              <th>Next Due</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <template v-if="verifications.length === 0">
+              <tr>
+                <td colspan="5" class="px-4 py-8 text-center text-text-secondary">
+                  <UserCheck class="w-12 h-12 mx-auto text-gray-300 mb-2" />
+                  <p>No verifications recorded</p>
+                </td>
+              </tr>
+            </template>
+            <template v-else>
+              <tr v-for="ver in verifications" :key="ver.id">
+                <td>{{ formatDate(ver.verified_date) }}</td>
+                <td>{{ ver.verified_by_name }}</td>
+                <td>
+                  <span class="status-pill"
+                    :class="ver.result === 'verified' ? 'bg-status-verified-bg text-status-verified-text' :
+                      ver.result === 'queried' ? 'bg-status-queried-bg text-status-queried-text' :
+                      'bg-status-cleared-bg text-status-cleared-text'">
+                    {{ ver.result }}
+                  </span>
+                </td>
+                <td>{{ formatDate(ver.next_due_date) }}</td>
+                <td>{{ ver.notes || '—' }}</td>
+              </tr>
             </template>
           </tbody>
         </table>

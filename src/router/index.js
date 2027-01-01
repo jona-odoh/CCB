@@ -59,6 +59,30 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/verification-due',
+      name: 'VerificationDue',
+      component: () => import('@/views/VerificationDue.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/visits',
+      name: 'Visits',
+      component: () => import('@/views/Visits.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/activities',
+      name: 'Activities',
+      component: () => import('@/views/Activities.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/reports',
+      name: 'Reports',
+      component: () => import('@/views/Reports.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/settings',
       name: 'Settings',
       component: () => import('@/views/Settings.vue'),

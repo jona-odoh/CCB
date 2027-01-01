@@ -13,6 +13,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Shield,
+  CheckCircle2,
+  Activity,
+  ClipboardList,
+  BarChart2,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -25,6 +29,10 @@ const navItems = [
   { name: 'Declarants', path: '/declarants', icon: Users },
   { name: 'Defaulters', path: '/defaulters', icon: AlertTriangle },
   { name: 'Declarations', path: '/declarations', icon: FileText },
+  { name: 'Verification Due', path: '/verification-due', icon: CheckCircle2 },
+  { name: 'Visits', path: '/visits', icon: Activity },
+  { name: 'Activities', path: '/activities', icon: ClipboardList },
+  { name: 'Reports', path: '/reports', icon: BarChart2 },
   { name: 'Settings', path: '/settings', icon: Settings, roles: ['director', 'admin'] },
 ].filter(item => !item.roles || item.roles.includes(authStore.userRole));
 

@@ -16,11 +16,32 @@ import {
   Clock,
   Eye,
   Search,
+  ArrowRight,
+  UserCheck,
+  Calendar,
+  MapPin,
+  ClipboardList,
 } from 'lucide-vue-next';
 
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+
+function navigateToDefaulters() {
+  router.push({ name: 'Defaulters' });
+}
+
+function navigateToOrganizations() {
+  router.push({ name: 'Organizations' });
+}
+
+function navigateToDeclarants() {
+  router.push({ name: 'Declarants' });
+}
+
+function navigateToDeclarations() {
+  router.push({ name: 'Declarations' });
+}
 
 const isLoading = ref(false);
 const stats = ref({
@@ -28,6 +49,8 @@ const stats = ref({
   totalDeclarants: 0,
   submittedCurrentYear: 0,
   notSubmitted: 0,
+  verificationDue: 0,
+  upcomingVisits: 0,
 });
 const complianceData = ref([]);
 const recentDeclarations = ref([]);
@@ -42,6 +65,8 @@ async function loadDashboardData() {
       declarantCount,
       submittedCount,
       notSubmittedCount,
+      verificationDueCount,
+      upcomingVisitsCount,
     ] = await Promise.all([
       db.selectOne(`SELECT COUNT(*) as count FROM organizations WHERE deleted_at IS NULL`),
       db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE deleted_at IS NULL`),
@@ -52,6 +77,19 @@ async function loadDashboardData() {
       db.selectOne(
         `SELECT COUNT(*) as count FROM declarants WHERE status = 'not_submitted' AND deleted_at IS NULL`
       ),
+      db.selectOne(
+        `SELECT COUNT(*) as count FROM declarants d
+         JOIN organizations o ON o.id = d.organization_id
+         WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+           AND d.status IN ('submitted', 'verified')
+           AND (d.next_verification_due IS NULL
+                OR d.next_verification_due <= date('now'))`
+      ),
+      db.selectOne(
+        `SELECT COUNT(*) as count FROM visits
+         WHERE visit_date >= date('now')
+           AND status IN ('planned', 'in_progress')`
+      ),
     ]);
 
     stats.value = {
@@ -59,6 +97,8 @@ async function loadDashboardData() {
       totalDeclarants: declarantCount?.count || 0,
       submittedCurrentYear: submittedCount?.count || 0,
       notSubmitted: notSubmittedCount?.count || 0,
+      verificationDue: verificationDueCount?.count || 0,
+      upcomingVisits: upcomingVisitsCount?.count || 0,
     };
 
     // Compliance by MDA (Top 10)
@@ -153,8 +193,8 @@ onMounted(async () => {
     </div>
 
     <!-- Stat Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="card p-5">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+      <router-link to="/organizations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Total MDAs</p>
@@ -164,9 +204,13 @@ onMounted(async () => {
             <Building2 class="w-6 h-6 text-primary" />
           </div>
         </div>
-      </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View MDAs</span>
+        </div>
+      </router-link>
 
-      <div class="card p-5">
+      <router-link to="/declarants" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Total Declarants</p>
@@ -176,9 +220,13 @@ onMounted(async () => {
             <Users class="w-6 h-6 text-blue-600" />
           </div>
         </div>
-      </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View Declarants</span>
+        </div>
+      </router-link>
 
-      <div class="card p-5">
+      <router-link to="/declarations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Submitted ({{ currentYear }})</p>
@@ -188,9 +236,13 @@ onMounted(async () => {
             <CheckCircle2 class="w-6 h-6 text-emerald-600" />
           </div>
         </div>
-      </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View Declarations</span>
+        </div>
+      </router-link>
 
-      <div class="card p-5">
+      <router-link to="/defaulters" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Not Submitted / Defaulters</p>
@@ -200,7 +252,43 @@ onMounted(async () => {
             <AlertTriangle class="w-6 h-6 text-red-600" />
           </div>
         </div>
-      </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View Defaulters</span>
+        </div>
+      </router-link>
+
+      <router-link to="/verification-due" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium text-text-secondary">Verification Due (4-Year)</p>
+            <p class="text-3xl font-bold text-blue-600 mt-1">{{ stats.verificationDue }}</p>
+          </div>
+          <div class="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center">
+            <UserCheck class="w-6 h-6 text-blue-600" />
+          </div>
+        </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View Due</span>
+        </div>
+      </router-link>
+
+      <router-link to="/visits" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-sm font-medium text-text-secondary">Upcoming Visits</p>
+            <p class="text-3xl font-bold text-primary mt-1">{{ stats.upcomingVisits }}</p>
+          </div>
+          <div class="w-12 h-12 rounded-xl bg-purple-100 flex items-center justify-center">
+            <Calendar class="w-6 h-6 text-purple-600" />
+          </div>
+        </div>
+        <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
+          <ArrowRight class="w-4 h-4" />
+          <span>View Visits</span>
+        </div>
+      </router-link>
     </div>
 
     <!-- Second Row -->
@@ -272,6 +360,18 @@ onMounted(async () => {
           <router-link to="/defaulters" class="btn-secondary w-full justify-start gap-3" custom>
             <AlertTriangle class="w-5 h-5" />
             <span>View Defaulters</span>
+          </router-link>
+          <router-link to="/visits" class="btn-secondary w-full justify-start gap-3" custom>
+            <Calendar class="w-5 h-5" />
+            <span>Schedule Visit</span>
+          </router-link>
+          <router-link to="/verification-due" class="btn-secondary w-full justify-start gap-3" custom>
+            <UserCheck class="w-5 h-5" />
+            <span>Record Verification</span>
+          </router-link>
+          <router-link to="/activities" class="btn-secondary w-full justify-start gap-3" custom>
+            <ClipboardList class="w-5 h-5" />
+            <span>Add Activity</span>
           </router-link>
         </div>
       </div>

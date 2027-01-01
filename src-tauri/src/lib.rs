@@ -26,6 +26,24 @@ pub fn run() {
             description: "exact_slip_format_and_settings",
             sql: include_str!("../migrations/003_exact_slip.sql"),
             kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 4,
+            description: "four_year_verification_and_visits",
+            sql: include_str!("../migrations/004_verification_visits.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 5,
+            description: "activities",
+            sql: include_str!("../migrations/005_activities.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 6,
+            description: "reports_indexes",
+            sql: include_str!("../migrations/006_reports.sql"),
+            kind: MigrationKind::Up,
         }
     ];
 
