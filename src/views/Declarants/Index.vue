@@ -597,7 +597,7 @@ onMounted(() => {
       <form @submit.prevent="handleSubmit" id="declarant-add-form" class="space-y-4">
         <div>
           <label class="label-field">Organization *</label>
-          <select v-model="formData.organization_id" class="input-field" required>
+          <select v-model="formData.organization_id" class="input-field" required @change="updateCategoryFromOrg">
             <option value="">Select Organization</option>
             <option v-for="o in organizations" :key="o.id" :value="o.id">{{ o.name }}</option>
           </select>
@@ -610,7 +610,7 @@ onMounted(() => {
           </div>
           <div>
             <label class="label-field">Staff ID</label>
-            <input v-model="formData.staff_id" type="text" class="input-field" placeholder="e.g. CCB/STATE/2024/001" />
+            <input v-model="formData.staff_id" type="text" class="input-field" placeholder="e.g. FPO/NAS/NYSC/26/000001" />
           </div>
           <div>
             <label class="label-field">Rank</label>
@@ -643,6 +643,15 @@ onMounted(() => {
           <div>
             <label class="label-field">Cycle Year *</label>
             <input v-model.number="formData.declaration_cycle_year" type="number" class="input-field" min="2020" max="2030" required />
+          </div>
+          <div v-if="formData.category === 'LGPO'">
+            <label class="label-field">LGA *</label>
+            <input v-model="formData.lga" type="text" class="input-field" required placeholder="Local Government Area (e.g. LAFIA)" />
+            <p class="text-xs text-text-secondary mt-1">Required for LGPO category. Used in reference format.</p>
+          </div>
+          <div v-else>
+            <label class="label-field">LGA</label>
+            <input v-model="formData.lga" type="text" class="input-field" placeholder="Local Government Area (optional)" />
           </div>
         </div>
 
@@ -711,6 +720,15 @@ onMounted(() => {
           <div>
             <label class="label-field">Cycle Year *</label>
             <input v-model.number="formData.declaration_cycle_year" type="number" class="input-field" min="2020" max="2030" required />
+          </div>
+          <div v-if="formData.category === 'LGPO'">
+            <label class="label-field">LGA *</label>
+            <input v-model="formData.lga" type="text" class="input-field" required placeholder="Local Government Area (e.g. LAFIA)" />
+            <p class="text-xs text-text-secondary mt-1">Required for LGPO category. Used in reference format.</p>
+          </div>
+          <div v-else>
+            <label class="label-field">LGA</label>
+            <input v-model="formData.lga" type="text" class="input-field" placeholder="Local Government Area (optional)" />
           </div>
         </div>
 

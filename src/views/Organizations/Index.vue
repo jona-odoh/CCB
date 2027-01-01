@@ -66,12 +66,19 @@ const columns = [
   { key: 'name', label: 'Name', sortable: true },
   { key: 'type', label: 'Type', sortable: true },
   { key: 'level', label: 'Level', sortable: true },
+  { key: 'category', label: 'Category', sortable: true },
+  { key: 'code', label: 'Code', sortable: true },
   { key: 'desk_officer_name', label: 'Desk Officer', sortable: true },
   { key: 'desk_officer_phone', label: 'Phone', sortable: false },
   { key: 'declarants_count', label: 'Declarants', sortable: true },
   { key: 'submitted_pct', label: 'Submitted %', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
 ];
+
+const previewRef = computed(async () => {
+  if (!formData.value.category || !formData.value.code) return '';
+  return await previewReference(formData.value.category, formData.value.code, formData.value.lga);
+});
 
 async function loadOrganizations() {
   isLoading.value = true;
@@ -414,9 +421,14 @@ onMounted(() => {
               Select category and enter code to preview reference format
             </div>
           </div>
-          <div>
+          <div v-if="formData.category === 'LGPO'">
+            <label class="label-field">LGA *</label>
+            <input v-model="formData.lga" type="text" class="input-field" required placeholder="Local Government Area (e.g. LAFIA)" />
+            <p class="text-xs text-text-secondary mt-1">Required for LGPO category. Used as org_code in reference.</p>
+          </div>
+          <div v-else>
             <label class="label-field">LGA</label>
-            <input v-model="formData.lga" type="text" class="input-field" placeholder="Local Government Area" />
+            <input v-model="formData.lga" type="text" class="input-field" placeholder="Local Government Area (optional)" />
           </div>
           <div class="md:col-span-2">
             <label class="label-field">Address</label>

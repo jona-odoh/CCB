@@ -114,10 +114,16 @@ async function buildSlipData(declaration) {
     [declaration.declarant_id]
   );
   const officeName = await slipService.getOfficeName();
+  const issuingAuthorityName = await slipService.getIssuingAuthorityName();
+  const issuingAuthorityTitle = await slipService.getIssuingAuthorityTitle();
+  const signatureImage = await slipService.getSignatureImage();
+  const printSignatureDefault = await slipService.getPrintSignatureDefault();
 
   return {
+    reference_no: declaration.reference_no,
     slipNumber: declaration.slip_number,
     dateReceived: declaration.date_submitted,
+    received_date: declaration.received_date,
     declarantName: declarant?.full_name || declaration.declarant_name,
     staffId: declarant?.staff_id || '',
     rank: declarant?.rank || '',
@@ -127,8 +133,13 @@ async function buildSlipData(declaration) {
     declarationType: declaration.declaration_type,
     formSerialNumber: declaration.form_serial_number || '',
     nextDueDate: declaration.next_due_date,
+    copies: declaration.copies || 1,
     receivedBy: declaration.received_by_name,
     officeName,
+    issuing_authority_name: issuingAuthorityName,
+    issuing_authority_title: issuingAuthorityTitle,
+    signature_image: signatureImage,
+    print_signature_default: printSignatureDefault,
   };
 }
 
@@ -256,7 +267,7 @@ onMounted(async () => {
     <SlipPreview
       v-model="showSlipPreview"
       :slip-data="slipPreviewData"
-      @printed="audit.printSlip(slipPreviewData?.slipNumber || '', slipPreviewData?.slipNumber || '', slipPreviewData?.declarantName || '')"
+      @printed="audit.printSlip(slipPreviewData?.reference_no || '', slipPreviewData?.reference_no || '', slipPreviewData?.declarantName || '')"
     />
   </div>
 </template>

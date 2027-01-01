@@ -20,6 +20,12 @@ pub fn run() {
             description: "reference_sequences_and_categories",
             sql: include_str!("../migrations/002_reference.sql"),
             kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "exact_slip_format_and_settings",
+            sql: include_str!("../migrations/003_exact_slip.sql"),
+            kind: MigrationKind::Up,
         }
     ];
 

@@ -13,43 +13,43 @@ const error = ref('');
 const success = ref(false);
 
 const states = [
-  { code: 'AB', name: 'Abia' },
-  { code: 'AD', name: 'Adamawa' },
-  { code: 'AK', name: 'Akwa Ibom' },
-  { code: 'AN', name: 'Anambra' },
-  { code: 'BA', name: 'Bauchi' },
-  { code: 'BY', name: 'Bayelsa' },
-  { code: 'BE', name: 'Benue' },
-  { code: 'BO', name: 'Borno' },
-  { code: 'CR', name: 'Cross River' },
-  { code: 'DE', name: 'Delta' },
-  { code: 'EB', name: 'Ebonyi' },
-  { code: 'ED', name: 'Edo' },
-  { code: 'EK', name: 'Ekiti' },
-  { code: 'EN', name: 'Enugu' },
-  { code: 'GO', name: 'Gombe' },
+  { code: 'ABI', name: 'Abia' },
+  { code: 'ADA', name: 'Adamawa' },
+  { code: 'AKW', name: 'Akwa Ibom' },
+  { code: 'ANA', name: 'Anambra' },
+  { code: 'BAU', name: 'Bauchi' },
+  { code: 'BAY', name: 'Bayelsa' },
+  { code: 'BEN', name: 'Benue' },
+  { code: 'BOR', name: 'Borno' },
+  { code: 'CRS', name: 'Cross River' },
+  { code: 'DEL', name: 'Delta' },
+  { code: 'EBO', name: 'Ebonyi' },
+  { code: 'EDO', name: 'Edo' },
+  { code: 'EKI', name: 'Ekiti' },
+  { code: 'ENU', name: 'Enugu' },
+  { code: 'FCT', name: 'FCT Abuja' },
+  { code: 'GOM', name: 'Gombe' },
   { code: 'IM', name: 'Imo' },
-  { code: 'JI', name: 'Jigawa' },
-  { code: 'KD', name: 'Kaduna' },
-  { code: 'KN', name: 'Kano' },
-  { code: 'KT', name: 'Katsina' },
-  { code: 'KE', name: 'Kebbi' },
-  { code: 'KO', name: 'Kogi' },
-  { code: 'KW', name: 'Kwara' },
-  { code: 'LA', name: 'Lagos' },
-  { code: 'NA', name: 'Nasarawa' },
-  { code: 'NI', name: 'Niger' },
-  { code: 'OG', name: 'Ogun' },
-  { code: 'ON', name: 'Ondo' },
-  { code: 'OS', name: 'Osun' },
-  { code: 'OY', name: 'Oyo' },
-  { code: 'PL', name: 'Plateau' },
-  { code: 'RI', name: 'Rivers' },
-  { code: 'SO', name: 'Sokoto' },
-  { code: 'TA', name: 'Taraba' },
-  { code: 'YO', name: 'Yobe' },
-  { code: 'ZA', name: 'Zamfara' },
-  { code: 'FC', name: 'FCT Abuja' },
+  { code: 'JIG', name: 'Jigawa' },
+  { code: 'KAD', name: 'Kaduna' },
+  { code: 'KAN', name: 'Kano' },
+  { code: 'KAT', name: 'Katsina' },
+  { code: 'KEB', name: 'Kebbi' },
+  { code: 'KOG', name: 'Kogi' },
+  { code: 'KWA', name: 'Kwara' },
+  { code: 'LAG', name: 'Lagos' },
+  { code: 'NAS', name: 'Nasarawa' },
+  { code: 'NIG', name: 'Niger' },
+  { code: 'OGU', name: 'Ogun' },
+  { code: 'OND', name: 'Ondo' },
+  { code: 'OSU', name: 'Osun' },
+  { code: 'OYO', name: 'Oyo' },
+  { code: 'PLA', name: 'Plateau' },
+  { code: 'RIV', name: 'Rivers' },
+  { code: 'SOK', name: 'Sokoto' },
+  { code: 'TAR', name: 'Taraba' },
+  { code: 'YOB', name: 'Yobe' },
+  { code: 'ZAM', name: 'Zamfara' },
 ];
 
 const formData = ref({
@@ -70,7 +70,7 @@ function autoFillFromState() {
 
   formData.value.state_name = selectedState.name;
   
-  if (selectedState.code === 'FC') {
+  if (selectedState.code === 'FCT') {
     formData.value.office_name = 'Code of Conduct Bureau, FCT Office';
   } else {
     formData.value.office_name = `Code of Conduct Bureau, ${selectedState.name} State Office`;
@@ -98,6 +98,10 @@ async function handleSetup() {
     await db.execute(
       `UPDATE settings SET value = ? WHERE key = 'office_name'`,
       [formData.value.office_name]
+    );
+    await db.execute(
+      `UPDATE settings SET value = ? WHERE key = 'state_code'`,
+      [formData.value.state_code]
     );
 
     // Reload settings store

@@ -18,7 +18,7 @@ import {
   Edit,
   ChevronDown,
 } from 'lucide-vue-next';
-import { generateReference, generateQRCode, getOfficeName, formatDateForSlip, formatDeclarationType } from '@/services/slip';
+import { generateReference, generateQRCode, getOfficeName, formatDateForSlip, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault, formatReceivedDate, numberToWords } from '@/services/slip';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -38,6 +38,7 @@ const receiveForm = ref({
   date_issued: '',
   date_submitted: new Date().toISOString().slice(0, 10),
   notes: '',
+  copies: 1,
 });
 
 const stats = computed(() => {
@@ -96,6 +97,7 @@ function openReceiveModal() {
     date_issued: '',
     date_submitted: new Date().toISOString().slice(0, 10),
     notes: '',
+    copies: 1,
   };
   showReceiveModal.value = true;
 }
@@ -108,8 +110,13 @@ async function handleReceiveDeclaration() {
     declarantOrg
   );
   const officeName = await getOfficeName();
+  const issuingAuthorityName = await getIssuingAuthorityName();
+  const issuingAuthorityTitle = await getIssuingAuthorityTitle();
+  const signatureImage = await getSignatureImage();
+  const printSignatureDefault = await getPrintSignatureDefault();
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+  const receivedDate = receiveForm.value.date_submitted;
   const nextDueDate = receiveForm.value.declaration_type !== 'exit'
     ? db.addYears(receiveForm.value.date_submitted, 4)
     : null;
@@ -121,17 +128,20 @@ async function handleReceiveDeclaration() {
       {
         sql: `INSERT INTO declarations (
           id, declarant_id, organization_id, declaration_type, form_serial_number,
-          slip_number, reference_no, date_issued, date_submitted, received_by_user_id, received_by_name,
+          slip_number, reference_no, copies, received_date, date_issued, date_submitted,
+          received_by_user_id, received_by_name,
           verification_status, next_due_date, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
         params: [
           declarationId,
           receiveForm.value.declarant_id,
           receiveForm.value.organization_id,
           receiveForm.value.declaration_type,
           receiveForm.value.form_serial_number,
-          referenceNo, // slip_number = reference_no for new format
           referenceNo,
+          referenceNo,
+          receiveForm.value.copies || 1,
+          receivedDate,
           receiveForm.value.date_issued,
           receiveForm.value.date_submitted,
           authStore.user?.id,
@@ -162,6 +172,7 @@ async function handleReceiveDeclaration() {
       slipNumber: referenceNo,
       referenceNo: referenceNo,
       dateReceived: receiveForm.value.date_submitted,
+      receivedDate: receivedDate,
       declarantName: declarant.value?.full_name,
       staffId: declarant.value?.staff_id || '',
       rank: declarant.value?.rank || '',
@@ -171,15 +182,20 @@ async function handleReceiveDeclaration() {
       declarationType: receiveForm.value.declaration_type,
       formSerialNumber: receiveForm.value.form_serial_number,
       nextDueDate,
+      copies: receiveForm.value.copies || 1,
       receivedBy: authStore.user?.full_name || '',
       officeName,
+      issuingAuthorityName,
+      issuingAuthorityTitle,
+      signatureImage,
+      printSignatureDefault,
     };
 
     // We'll emit an event to show the slip preview
     window.dispatchEvent(new CustomEvent('show-slip-preview', { detail: slipData }));
   } catch (error) {
     console.error('Failed to receive declaration:', error);
-    alert('Failed to receive declaration. Please try again.');
+    alert('Failed to receive declaration: ' + String(error?.message || error));
   }
 }
 
@@ -307,7 +323,7 @@ onMounted(() => {
         <table class="table">
           <thead>
             <tr>
-              <th>Slip Number</th>
+              <th>Reference No</th>
               <th>Type</th>
               <th>Date Submitted</th>
               <th>Received By</th>
@@ -332,7 +348,7 @@ onMounted(() => {
             </template>
             <template v-else>
               <tr v-for="decl in declarations" :key="decl.id">
-              <td class="font-mono text-sm text-primary">{{ decl.slip_number }}</td>
+              <td class="font-mono text-sm text-primary">{{ decl.reference_no }}</td>
               <td>{{ formatDeclarationType(decl.declaration_type) }}</td>
               <td>{{ formatDate(decl.date_submitted) }}</td>
               <td>{{ decl.received_by_name }}</td>
@@ -386,6 +402,11 @@ onMounted(() => {
           <div>
             <label class="label-field">Date Submitted *</label>
             <input v-model="receiveForm.date_submitted" type="date" class="input-field" required />
+          </div>
+          <div>
+            <label class="label-field">Copies *</label>
+            <input v-model.number="receiveForm.copies" type="number" class="input-field" min="1" max="10" required />
+            <p class="text-xs text-text-secondary mt-1">Number of copies (1-10). Words printed: One (1) to Ten (10).</p>
           </div>
         </div>
 

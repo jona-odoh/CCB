@@ -33,7 +33,17 @@ const isLoading = ref(false);
 // Office Settings
 const officeSettings = ref({
   state_name: '',
+  state_code: '',
   office_name: '',
+});
+
+// Issuing Authority Settings
+const issuingSettings = ref({
+  issuing_authority_name: '',
+  issuing_authority_title: '',
+  signature_image: '',
+  print_signature_default: true,
+  signaturePreview: '',
 });
 
 // User Management
@@ -63,6 +73,7 @@ const backupStatus = ref('');
 
 const tabs = computed(() => [
   { id: 'office', label: 'Office Settings', icon: Building2 },
+  { id: 'issuing', label: 'Issuing Authority', icon: Settings, roles: ['director', 'admin'] },
   { id: 'users', label: 'User Management', icon: Users, roles: ['director', 'admin'] },
   { id: 'security', label: 'Security', icon: Shield, roles: ['director', 'admin'] },
   { id: 'backup', label: 'Backup', icon: Download, roles: ['director', 'admin'] },
@@ -73,7 +84,15 @@ async function loadData() {
   await settingsStore.loadSettings();
   officeSettings.value = {
     state_name: settingsStore.settings.value.state_name || '',
+    state_code: settingsStore.settings.value.state_code || '',
     office_name: settingsStore.settings.value.office_name || '',
+  };
+  issuingSettings.value = {
+    issuing_authority_name: settingsStore.settings.value.issuing_authority_name || '',
+    issuing_authority_title: settingsStore.settings.value.issuing_authority_title || '',
+    signature_image: settingsStore.settings.value.signature_image || '',
+    print_signature_default: settingsStore.settings.value.print_signature_default === '1',
+    signaturePreview: settingsStore.settings.value.signature_image || '',
   };
   await loadUsers();
 }
@@ -94,6 +113,7 @@ async function saveOfficeSettings() {
   try {
     const success = await settingsStore.updateMultiple({
       state_name: officeSettings.value.state_name,
+      state_code: officeSettings.value.state_code,
       office_name: officeSettings.value.office_name,
     });
     if (success) {
@@ -108,6 +128,73 @@ async function saveOfficeSettings() {
   } finally {
     isSaving.value = false;
   }
+}
+
+async function saveIssuingSettings() {
+  isSaving.value = true;
+  try {
+    const success = await settingsStore.updateMultiple({
+      issuing_authority_name: issuingSettings.value.issuing_authority_name,
+      issuing_authority_title: issuingSettings.value.issuing_authority_title,
+      signature_image: issuingSettings.value.signature_image,
+      print_signature_default: issuingSettings.value.print_signature_default ? '1' : '0',
+    });
+    if (success) {
+      await audit.update('settings', 'issuing_authority', issuingSettings.value);
+      alert('Issuing Authority settings saved successfully');
+    } else {
+      alert('Failed to save settings');
+    }
+  } catch (error) {
+    console.error('Failed to save issuing authority settings:', error);
+    alert('Failed to save settings: ' + String(error?.message || error));
+  } finally {
+    isSaving.value = false;
+  }
+}
+
+function handleSignatureUpload(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  
+  if (!['image/png', 'image/jpeg'].includes(file.type)) {
+    alert('Only PNG and JPG images are allowed');
+    return;
+  }
+  
+  if (file.size > 2 * 1024 * 1024) {
+    alert('Image must be less than 2MB');
+    return;
+  }
+  
+  // Resize via canvas to max 600px wide
+  const img = new Image();
+  img.onload = () => {
+    const maxWidth = 600;
+    let width = img.width;
+    let height = img.height;
+    
+    if (width > maxWidth) {
+      height = (height * maxWidth) / width;
+      width = maxWidth;
+    }
+    
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, width, height);
+    
+    issuingSettings.value.signature_image = canvas.toDataURL('image/png');
+    issuingSettings.value.signaturePreview = issuingSettings.value.signature_image;
+    URL.revokeObjectURL(img.src);
+  };
+  img.src = URL.createObjectURL(file);
+}
+
+function removeSignature() {
+  issuingSettings.value.signature_image = '';
+  issuingSettings.value.signaturePreview = '';
 }
 
 function openAddUserModal() {
@@ -302,6 +389,19 @@ onMounted(() => {
           </button>
           <button
             v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+            @click="activeTab = 'issuing'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'issuing'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Settings class="w-4 h-4" />
+            Issuing Authority
+          </button>
+          <button
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
             @click="activeTab = 'users'"
             :class="[
               'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
@@ -363,6 +463,11 @@ onMounted(() => {
           <div>
             <label class="label-field">State Name *</label>
             <input v-model="officeSettings.state_name" type="text" class="input-field" required placeholder="e.g. Lagos State" />
+          </div>
+          <div>
+            <label class="label-field">State Code *</label>
+            <input v-model="officeSettings.state_code" type="text" class="input-field" required placeholder="e.g. LAG (3 letters)" maxlength="3" style="text-transform: uppercase" />
+            <p class="text-xs text-text-secondary mt-1">3-letter code for reference format (auto-derived from State Name if empty)</p>
           </div>
           <div>
             <label class="label-field">Office Name *</label>
