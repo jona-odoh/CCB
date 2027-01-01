@@ -1,24 +1,25 @@
-<script setup lang="ts">
+<script setup>
 import { ref, watch } from 'vue';
 
-interface Props {
-  modelValue: boolean;
-  title: string;
-  size?: 'sm' | 'md' | 'lg' | 'xl' | 'full';
-  hideClose?: boolean;
-  closeOnOverlayClick?: boolean;
-}
+// Type definitions as JSDoc comments
+/**
+ * @typedef {Object} Props
+ * @property {boolean} modelValue
+ * @property {string} title
+ * @property {'sm'|'md'|'lg'|'xl'|'full'} [size]
+ * @property {boolean} [hideClose]
+ * @property {boolean} [closeOnOverlayClick]
+ */
 
-const props = withDefaults(defineProps<Props>(), {
-  size: 'md',
-  hideClose: false,
-  closeOnOverlayClick: true,
+const props = defineProps({
+  modelValue: { type: Boolean, required: true },
+  title: { type: String, required: true },
+  size: { type: String, default: 'md' },
+  hideClose: { type: Boolean, default: false },
+  closeOnOverlayClick: { type: Boolean, default: true },
 });
 
-const emit = defineEmits<{
-  'update:modelValue': [value: boolean];
-  close: [];
-}>();
+const emit = defineEmits(['update:modelValue', 'close']);
 
 const isOpen = ref(props.modelValue);
 
@@ -31,13 +32,13 @@ watch(isOpen, (val) => {
   if (!val) emit('close');
 });
 
-function handleOverlayClick(): void {
+function handleOverlayClick() {
   if (props.closeOnOverlayClick) {
     isOpen.value = false;
   }
 }
 
-function handleKeydown(e: KeyboardEvent): void {
+function handleKeydown(e) {
   if (e.key === 'Escape') {
     isOpen.value = false;
   }
@@ -53,7 +54,7 @@ const sizeClasses = {
 </script>
 
 <template>
-  <Transition name="modal-fade">
+  <Transition name="modal-fade" v-bind="$attrs" v-on="$attrs">
     <div
       v-if="isOpen"
       class="modal-overlay"

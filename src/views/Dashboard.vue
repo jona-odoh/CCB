@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { db } from '@/services/db';
@@ -29,11 +29,11 @@ const stats = ref({
   submittedCurrentYear: 0,
   notSubmitted: 0,
 });
-const complianceData = ref<any[]>([]);
-const recentDeclarations = ref<any[]>([]);
+const complianceData = ref([]);
+const recentDeclarations = ref([]);
 const currentYear = new Date().getFullYear();
 
-async function loadDashboardData(): Promise<void> {
+async function loadDashboardData() {
   isLoading.value = true;
   try {
     // Load stats
@@ -105,7 +105,7 @@ async function loadDashboardData(): Promise<void> {
   }
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -114,7 +114,7 @@ function formatDate(dateStr: string): string {
   });
 }
 
-function getStatusClass(status: string): string {
+function getStatusClass(status) {
   switch (status) {
     case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
@@ -126,7 +126,7 @@ function getStatusClass(status: string): string {
   }
 }
 
-function getComplianceColor(rate: number): string {
+function getComplianceColor(rate) {
   if (rate >= 80) return 'bg-green-500';
   if (rate >= 50) return 'bg-amber-500';
   return 'bg-red-500';

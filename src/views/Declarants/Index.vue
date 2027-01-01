@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -31,16 +31,16 @@ const searchQuery = ref('');
 const orgFilter = ref('');
 const statusFilter = ref('');
 const cycleFilter = ref('');
-const organizations = ref<any[]>([]);
-const declarants = ref<any[]>([]);
-const years = ref<number[]>([]);
+const organizations = ref([]);
+const declarants = ref([]);
+const years = ref([]);
 
 const showAddModal = ref(false);
 const showEditModal = ref(false);
 const showImportModal = ref(false);
-const editingDeclarant = ref<any>(null);
+const editingDeclarant = ref(null);
 const showDeleteConfirm = ref(false);
-const declarantToDelete = ref<string | null>(null);
+const declarantToDelete = ref(null);
 
 const formData = ref({
   organization_id: '',
@@ -57,10 +57,10 @@ const formData = ref({
   notes: '',
 });
 
-const importFile = ref<File | null>(null);
-const importPreview = ref<any[]>([]);
+const importFile = ref(null);
+const importPreview = ref([]);
 const importTargetOrg = ref('');
-const importResults = ref({ success: 0, skipped: 0, errors: [] as string[] });
+const importResults = ref({ success: 0, skipped: 0, errors: [] });
 const showImportResults = ref(false);
 
 const columns = [
@@ -74,7 +74,7 @@ const columns = [
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
-async function loadData(): Promise<void> {
+async function loadData() {
   isLoading.value = true;
   try {
     // Load organizations for filter and form
@@ -98,7 +98,7 @@ async function loadData(): Promise<void> {
       JOIN organizations o ON o.id = d.organization_id
       WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
     `;
-    const params: any[] = [];
+    const params = [];
 
     if (searchQuery.value) {
       sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ?)`;
@@ -128,13 +128,13 @@ async function loadData(): Promise<void> {
   }
 }
 
-function openAddModal(): void {
+function openAddModal() {
   resetForm();
   formData.value.declaration_cycle_year = new Date().getFullYear();
   showAddModal.value = true;
 }
 
-function openEditModal(decl: any): void {
+function openEditModal(decl) {
   editingDeclarant.value = decl;
   formData.value = {
     organization_id: decl.organization_id,
@@ -153,7 +153,7 @@ function openEditModal(decl: any): void {
   showEditModal.value = true;
 }
 
-function resetForm(): void {
+function resetForm() {
   formData.value = {
     organization_id: '',
     full_name: '',
@@ -171,7 +171,7 @@ function resetForm(): void {
   editingDeclarant.value = null;
 }
 
-async function handleSubmit(): Promise<void> {
+async function handleSubmit() {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const isEdit = !!editingDeclarant.value;
 
@@ -208,7 +208,7 @@ async function handleSubmit(): Promise<void> {
       );
       await audit.update('declarant', editingDeclarant.value.id, formData.value);
     } else {
-      const id = crypto.randomUUID();
+      const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO declarants (
           id, organization_id, full_name, staff_id, rank, grade_level,
@@ -240,7 +240,7 @@ async function handleSubmit(): Promise<void> {
     showEditModal.value = false;
     resetForm();
     await loadData();
-  } catch (error: any) {
+  } catch (error) {
     console.error('Failed to save declarant:', error);
     if (error.message?.includes('UNIQUE constraint failed')) {
       alert('A declarant with this Staff ID already exists in this organization.');
@@ -250,12 +250,12 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-function confirmDelete(declarantId: string): void {
+function confirmDelete(declarantId) {
   declarantToDelete.value = declarantId;
   showDeleteConfirm.value = true;
 }
 
-async function handleDelete(): Promise<void> {
+async function handleDelete() {
   if (!declarantToDelete.value) return;
 
   try {
@@ -274,20 +274,20 @@ async function handleDelete(): Promise<void> {
   }
 }
 
-function viewDeclarant(declarantId: string): void {
+function viewDeclarant(declarantId) {
   router.push(`/declarants/${declarantId}`);
 }
 
 // Excel Import
-function handleFileSelect(event: Event): void {
-  const input = event.target as HTMLInputElement;
+function handleFileSelect(event) {
+  const input = event.target;
   if (input.files && input.files[0]) {
     importFile.value = input.files[0];
     previewImport();
   }
 }
 
-async function previewImport(): Promise<void> {
+async function previewImport() {
   if (!importFile.value || !importTargetOrg.value) return;
 
   try {
@@ -297,7 +297,7 @@ async function previewImport(): Promise<void> {
     const worksheet = workbook.Sheets[sheetName];
     const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
-    importPreview.value = json.slice(0, 20).map((row: any) => ({
+    importPreview.value = json.slice(0, 20).map((row) => ({
       full_name: row['Full Name'] || row['full_name'] || '',
       staff_id: row['Staff ID'] || row['staff_id'] || '',
       rank: row['Rank'] || row['rank'] || '',
@@ -312,7 +312,7 @@ async function previewImport(): Promise<void> {
   }
 }
 
-async function executeImport(): Promise<void> {
+async function executeImport() {
   if (!importFile.value || !importTargetOrg.value) return;
 
   importResults.value = { success: 0, skipped: 0, errors: [] };
@@ -354,7 +354,7 @@ async function executeImport(): Promise<void> {
         }
       }
 
-      const id = crypto.randomUUID();
+      const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO declarants (
           id, organization_id, full_name, staff_id, rank, grade_level,
@@ -395,7 +395,7 @@ async function executeImport(): Promise<void> {
   }
 }
 
-function downloadTemplate(): void {
+function downloadTemplate() {
   const headers = ['Full Name', 'Staff ID', 'Rank', 'Grade Level', 'Department', 'Phone', 'Email'];
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([headers]);
@@ -403,7 +403,7 @@ function downloadTemplate(): void {
   XLSX.writeFile(wb, 'Declarants_Import_Template.xlsx');
 }
 
-function exportDefaulters(): void {
+function exportDefaulters() {
   const defaulters = declarants.value.filter(d => d.status === 'not_submitted');
   if (defaulters.length === 0) {
     alert('No defaulters to export');
@@ -429,7 +429,7 @@ function exportDefaulters(): void {
   XLSX.writeFile(wb, `Defaulters_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-function getStatusClass(status: string): string {
+function getStatusClass(status) {
   switch (status) {
     case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
@@ -441,7 +441,7 @@ function getStatusClass(status: string): string {
   }
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -527,8 +527,10 @@ onMounted(() => {
           <span>{{ row.rank || '—' }} / {{ row.grade_level || '—' }}</span>
         </template>
         <template #organization_name="{ row }">
-          <span class="hidden sm:inline">{{ row.organization_name }}</span>
-          <span class="sm:hidden text-text-secondary">{{ row.organization_name }}</span>
+          <span>
+            <span class="hidden sm:inline">{{ row.organization_name }}</span>
+            <span class="sm:hidden text-text-secondary">{{ row.organization_name }}</span>
+          </span>
         </template>
         <template #phone="{ row }">
           <span>{{ row.phone || '—' }}</span>
@@ -573,7 +575,7 @@ onMounted(() => {
 
     <!-- Add/Edit Modal -->
     <Modal v-model="showAddModal" title="Add Declarant" size="lg">
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" id="declarant-add-form" class="space-y-4">
         <div>
           <label class="label-field">Organization *</label>
           <select v-model="formData.organization_id" class="input-field" required>
@@ -629,19 +631,19 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="formData.notes" rows="3" class="input-field" placeholder="Additional notes" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showAddModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Plus class="w-4 h-4 mr-1" />
-            Save Declarant
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showAddModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="declarant-add-form" class="btn-primary">
+          <Plus class="w-4 h-4 mr-1" />
+          Save Declarant
+        </button>
+      </template>
     </Modal>
 
     <Modal v-model="showEditModal" title="Edit Declarant" size="lg">
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" id="declarant-edit-form" class="space-y-4">
         <div>
           <label class="label-field">Organization *</label>
           <select v-model="formData.organization_id" class="input-field" required>
@@ -697,15 +699,15 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="formData.notes" rows="3" class="input-field" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Edit class="w-4 h-4 mr-1" />
-            Update Declarant
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="declarant-edit-form" class="btn-primary">
+          <Edit class="w-4 h-4 mr-1" />
+          Update Declarant
+        </button>
+      </template>
     </Modal>
 
     <!-- Import Modal -->

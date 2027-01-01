@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -27,8 +27,8 @@ const searchQuery = ref('');
 const typeFilter = ref('');
 const dateFrom = ref('');
 const dateTo = ref('');
-const declarations = ref<any[]>([]);
-const slipPreviewData = ref<any>(null);
+const declarations = ref([]);
+const slipPreviewData = ref(null);
 const showSlipPreview = ref(false);
 const reprintSlipNumber = ref('');
 
@@ -43,7 +43,7 @@ const columns = [
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
-async function loadDeclarations(): Promise<void> {
+async function loadDeclarations() {
   isLoading.value = true;
   try {
     let sql = `
@@ -56,7 +56,7 @@ async function loadDeclarations(): Promise<void> {
       JOIN organizations o ON o.id = d.organization_id
       WHERE 1=1
     `;
-    const params: any[] = [];
+    const params = [];
 
     if (searchQuery.value) {
       sql += ` AND (d.slip_number LIKE ? OR dec.full_name LIKE ?)`;
@@ -86,7 +86,7 @@ async function loadDeclarations(): Promise<void> {
   }
 }
 
-async function handleReprint(slipNumber: string): Promise<void> {
+async function handleReprint(slipNumber) {
   reprintSlipNumber.value = slipNumber;
 
   try {
@@ -107,7 +107,7 @@ async function handleReprint(slipNumber: string): Promise<void> {
   }
 }
 
-async function buildSlipData(declaration: any): Promise<any> {
+async function buildSlipData(declaration) {
   const declarant = await db.selectOne(
     `SELECT * FROM declarants WHERE id = ?`,
     [declaration.declarant_id]
@@ -131,7 +131,7 @@ async function buildSlipData(declaration: any): Promise<any> {
   };
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -140,7 +140,7 @@ function formatDate(dateStr: string): string {
   });
 }
 
-function formatDeclarationType(type: string): string {
+function formatDeclarationType(type) {
   switch (type) {
     case 'entry': return 'Entry (4 Years)';
     case 'periodic': return 'Periodic (4 Years)';
@@ -156,7 +156,7 @@ onMounted(async () => {
   // Check for reprint from router query
   const route = router.currentRoute.value;
   if (route.query.reprint) {
-    await handleReprint(route.query.reprint as string);
+    await handleReprint(route.query.reprint);
     // Clear query
     router.replace({ path: '/declarations', query: {} });
   }

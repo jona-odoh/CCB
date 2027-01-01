@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -30,12 +30,12 @@ const isLoading = ref(false);
 const searchQuery = ref('');
 const typeFilter = ref('');
 const levelFilter = ref('');
-const organizations = ref<any[]>([]);
+const organizations = ref([]);
 const showAddModal = ref(false);
 const showEditModal = ref(false);
-const editingOrg = ref<any>(null);
+const editingOrg = ref(null);
 const showDeleteConfirm = ref(false);
-const orgToDelete = ref<string | null>(null);
+const orgToDelete = ref(null);
 
 const formData = ref({
   name: '',
@@ -67,7 +67,7 @@ const columns = [
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
-async function loadOrganizations(): Promise<void> {
+async function loadOrganizations() {
   isLoading.value = true;
   try {
     let sql = `
@@ -82,7 +82,7 @@ async function loadOrganizations(): Promise<void> {
       LEFT JOIN declarants d ON d.organization_id = o.id AND d.deleted_at IS NULL
       WHERE o.deleted_at IS NULL
     `;
-    const params: any[] = [];
+    const params = [];
 
     if (searchQuery.value) {
       sql += ` AND (o.name LIKE ? OR o.short_name LIKE ?)`;
@@ -108,18 +108,18 @@ async function loadOrganizations(): Promise<void> {
   }
 }
 
-function openAddModal(): void {
+function openAddModal() {
   resetForm();
   showAddModal.value = true;
 }
 
-function openEditModal(org: any): void {
+function openEditModal(org) {
   editingOrg.value = org;
   formData.value = { ...org };
   showEditModal.value = true;
 }
 
-function resetForm(): void {
+function resetForm() {
   formData.value = {
     name: '',
     short_name: '',
@@ -138,7 +138,7 @@ function resetForm(): void {
   editingOrg.value = null;
 }
 
-async function handleSubmit(): Promise<void> {
+async function handleSubmit() {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const isEdit = !!editingOrg.value;
 
@@ -170,7 +170,7 @@ async function handleSubmit(): Promise<void> {
       );
       await audit.update('organization', editingOrg.value.id, formData.value);
     } else {
-      const id = crypto.randomUUID();
+      const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO organizations (
           id, name, short_name, type, level, lga, address,
@@ -209,12 +209,12 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-function confirmDelete(orgId: string): void {
+function confirmDelete(orgId) {
   orgToDelete.value = orgId;
   showDeleteConfirm.value = true;
 }
 
-async function handleDelete(): Promise<void> {
+async function handleDelete() {
   if (!orgToDelete.value) return;
 
   try {
@@ -233,11 +233,11 @@ async function handleDelete(): Promise<void> {
   }
 }
 
-function viewOrganization(orgId: string): void {
+function viewOrganization(orgId) {
   router.push(`/organizations/${orgId}`);
 }
 
-function getStatusPillClass(pct: number): string {
+function getStatusPillClass(pct) {
   if (pct >= 80) return 'bg-status-submitted-bg text-status-submitted-text';
   if (pct >= 50) return 'bg-status-overdue-bg text-status-overdue-text';
   return 'bg-status-not_submitted-bg text-status-not_submitted-text';
@@ -352,7 +352,7 @@ onMounted(() => {
 
     <!-- Add/Edit Modal -->
     <Modal v-model="showAddModal" title="Add Organization" size="lg">
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" id="org-add-form" class="space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="label-field">Name *</label>
@@ -418,19 +418,19 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="formData.notes" rows="3" class="input-field" placeholder="Additional notes" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showAddModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Plus class="w-4 h-4 mr-1" />
-            Save Organization
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showAddModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="org-add-form" class="btn-primary">
+          <Plus class="w-4 h-4 mr-1" />
+          Save Organization
+        </button>
+      </template>
     </Modal>
 
     <Modal v-model="showEditModal" title="Edit Organization" size="lg">
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" id="org-edit-form" class="space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="label-field">Name *</label>
@@ -496,15 +496,15 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="formData.notes" rows="3" class="input-field" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Edit class="w-4 h-4 mr-1" />
-            Update Organization
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="org-edit-form" class="btn-primary">
+          <Edit class="w-4 h-4 mr-1" />
+          Update Organization
+        </button>
+      </template>
     </Modal>
 
     <!-- Delete Confirm Modal -->

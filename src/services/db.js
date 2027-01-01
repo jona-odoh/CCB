@@ -1,70 +1,61 @@
 // Database service - SQLite via tauri-plugin-sql
 import { invoke } from '@tauri-apps/api/core';
-
-export interface QueryResult {
-  rows: any[];
-  rows_affected: number;
-  last_insert_id?: number;
-}
-
-export interface DatabaseRow {
-  [key: string]: any;
-}
+import * as crypto from 'crypto-js';
 
 class DatabaseService {
-  private static instance: DatabaseService;
-  private initialized = false;
+  static #instance = null;
+  #initialized = false;
 
-  private constructor() {}
+  constructor() {}
 
-  static getInstance(): DatabaseService {
-    if (!DatabaseService.instance) {
-      DatabaseService.instance = new DatabaseService();
+  static getInstance() {
+    if (!DatabaseService.#instance) {
+      DatabaseService.#instance = new DatabaseService();
     }
-    return DatabaseService.instance;
+    return DatabaseService.#instance;
   }
 
-  async init(): Promise<void> {
-    if (this.initialized) return;
+  async init() {
+    if (this.#initialized) return;
     // The database is initialized by Tauri plugin on app startup
-    this.initialized = true;
+    this.#initialized = true;
   }
 
-  async execute(sql: string, params: any[] = []): Promise<QueryResult> {
+  async execute(sql, params = []) {
     try {
       const result = await invoke('plugin:sql|execute', {
         db: 'sqlite:ccb.db',
         sql,
         params,
       });
-      return result as QueryResult;
+      return result;
     } catch (error) {
       console.error('Database execute error:', error, 'SQL:', sql, 'Params:', params);
       throw error;
     }
   }
 
-  async select(sql: string, params: any[] = []): Promise<DatabaseRow[]> {
+  async select(sql, params = []) {
     try {
       const result = await invoke('plugin:sql|select', {
         db: 'sqlite:ccb.db',
         sql,
         params,
       });
-      return (result as DatabaseRow[]) || [];
+      return result || [];
     } catch (error) {
       console.error('Database select error:', error, 'SQL:', sql, 'Params:', params);
       throw error;
     }
   }
 
-  async selectOne(sql: string, params: any[] = []): Promise<DatabaseRow | null> {
+  async selectOne(sql, params = []) {
     const rows = await this.select(sql, params);
     return rows.length > 0 ? rows[0] : null;
   }
 
   // Transaction support - execute multiple statements in a transaction
-  async transaction(statements: { sql: string; params: any[] }[]): Promise<void> {
+  async transaction(statements) {
     await this.execute('BEGIN TRANSACTION', []);
     try {
       for (const stmt of statements) {
@@ -78,22 +69,22 @@ class DatabaseService {
   }
 
   // Helper to generate UUID v4
-  generateId(): string {
-    return crypto.randomUUID();
+  static generateId() {
+    return globalThis.crypto.randomUUID();
   }
 
   // Helper to get current ISO datetime string
-  nowISO(): string {
+  static nowISO() {
     return new Date().toISOString().slice(0, 19).replace('T', ' ');
   }
 
   // Helper to get current ISO date string
-  todayISO(): string {
+  static todayISO() {
     return new Date().toISOString().slice(0, 10);
   }
 
   // Helper to add years to a date string
-  addYears(dateStr: string, years: number): string {
+  static addYears(dateStr, years) {
     const date = new Date(dateStr + 'T00:00:00');
     date.setFullYear(date.getFullYear() + years);
     return date.toISOString().slice(0, 10);

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
@@ -9,6 +9,7 @@ import Modal from '@/components/Modal.vue';
 import {
   Settings,
   Building2,
+  Users,
   UserPlus,
   UserMinus,
   Lock,
@@ -25,7 +26,7 @@ import {
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
 
-const activeTab = ref<'office' | 'users' | 'security' | 'backup' | 'about'>('office');
+const activeTab = ref('office');
 const isSaving = ref(false);
 const isLoading = ref(false);
 
@@ -37,11 +38,11 @@ const officeSettings = ref({
 });
 
 // User Management
-const users = ref<any[]>([]);
+const users = ref([]);
 const showAddUserModal = ref(false);
 const showResetPasswordModal = ref(false);
-const editingUser = ref<any>(null);
-const userToReset = ref<string | null>(null);
+const editingUser = ref(null);
+const userToReset = ref(null);
 
 const userForm = ref({
   full_name: '',
@@ -61,15 +62,15 @@ const passwordForm = ref({
 // Backup
 const backupStatus = ref('');
 
-const tabs = [
+const tabs = computed(() => [
   { id: 'office', label: 'Office Settings', icon: Building2 },
   { id: 'users', label: 'User Management', icon: Users, roles: ['director', 'admin'] },
   { id: 'security', label: 'Security', icon: Shield, roles: ['director', 'admin'] },
   { id: 'backup', label: 'Backup', icon: Download, roles: ['director', 'admin'] },
   { id: 'about', label: 'About', icon: Info },
-].filter(t => !t.roles || t.roles.includes(authStore.userRole));
+].filter(t => !t.roles || t.roles.includes(authStore.userRole)));
 
-async function loadData(): Promise<void> {
+async function loadData() {
   await settingsStore.loadSettings();
   officeSettings.value = {
     state_name: settingsStore.settings.value.state_name || '',
@@ -79,7 +80,7 @@ async function loadData(): Promise<void> {
   await loadUsers();
 }
 
-async function loadUsers(): Promise<void> {
+async function loadUsers() {
   try {
     const rows = await db.select(
       `SELECT id, full_name, username, role, phone, is_active, last_login_at, created_at FROM users ORDER BY created_at DESC`
@@ -90,7 +91,7 @@ async function loadUsers(): Promise<void> {
   }
 }
 
-async function saveOfficeSettings(): Promise<void> {
+async function saveOfficeSettings() {
   isSaving.value = true;
   try {
     const success = await settingsStore.updateMultiple({
@@ -112,7 +113,7 @@ async function saveOfficeSettings(): Promise<void> {
   }
 }
 
-function openAddUserModal(): void {
+function openAddUserModal() {
   userForm.value = {
     full_name: '',
     username: '',
@@ -124,7 +125,7 @@ function openAddUserModal(): void {
   showAddUserModal.value = true;
 }
 
-function openEditUserModal(user: any): void {
+function openEditUserModal(user) {
   editingUser.value = user;
   userForm.value = {
     full_name: user.full_name,
@@ -136,7 +137,7 @@ function openEditUserModal(user: any): void {
   showAddUserModal.value = true;
 }
 
-async function saveUser(): Promise<void> {
+async function saveUser() {
   if (!userForm.value.full_name || !userForm.value.username || (!editingUser.value && !userForm.value.password)) {
     alert('Please fill in all required fields');
     return;
@@ -167,7 +168,7 @@ async function saveUser(): Promise<void> {
       await audit.update('user', editingUser.value.id, userForm.value);
     } else {
       // Create user
-      const id = crypto.randomUUID();
+      const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO users (id, full_name, username, password_hash, role, phone, is_active, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -180,7 +181,7 @@ async function saveUser(): Promise<void> {
     userForm.value = { full_name: '', username: '', password: '', role: 'viewer', phone: '' };
     editingUser.value = null;
     await loadUsers();
-  } catch (error: any) {
+  } catch (error) {
     console.error('Failed to save user:', error);
     if (error.message?.includes('UNIQUE constraint failed')) {
       alert('Username already exists');
@@ -190,12 +191,12 @@ async function saveUser(): Promise<void> {
   }
 }
 
-function confirmResetPassword(userId: string): void {
+function confirmResetPassword(userId) {
   userToReset.value = userId;
   showResetPasswordModal.value = true;
 }
 
-async function resetUserPassword(): Promise<void> {
+async function resetUserPassword() {
   if (!userToReset.value || !userForm.value.password) return;
 
   try {
@@ -214,7 +215,7 @@ async function resetUserPassword(): Promise<void> {
   }
 }
 
-async function toggleUserActive(user: any): Promise<void> {
+async function toggleUserActive(user) {
   try {
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     await db.execute(
@@ -229,7 +230,7 @@ async function toggleUserActive(user: any): Promise<void> {
   }
 }
 
-async function changePassword(): Promise<void> {
+async function changePassword() {
   if (!passwordForm.value.current || !passwordForm.value.new || !passwordForm.value.confirm) {
     alert('Please fill in all fields');
     return;
@@ -257,11 +258,12 @@ async function changePassword(): Promise<void> {
   }
 }
 
-async function backupDatabase(): Promise<void> {
+async function backupDatabase() {
   try {
     backupStatus.value = 'Preparing backup...';
     // In Tauri, we'd use the dialog plugin to save the file
     // For now, we'll use the SQL plugin to export
+    const { invoke } = await import('@tauri-apps/api/core');
     await invoke('plugin:sql|execute', {
       db: 'sqlite:ccb.db',
       sql: "VACUUM INTO 'ccb_backup.db'",
@@ -274,10 +276,7 @@ async function backupDatabase(): Promise<void> {
   }
 }
 
-// Import invoke for Tauri
-import { invoke } from '@tauri-apps/api/core';
-
-function hashPassword(password: string): string {
+function hashPassword(password) {
   return crypto.SHA256(password).toString(crypto.enc.Hex);
 }
 
@@ -299,18 +298,67 @@ onMounted(() => {
       <div class="border-b border-border">
         <nav class="flex gap-1 p-1" aria-label="Settings tabs">
           <button
-            v-for="tab in tabs"
-            :key="tab.id"
-            @click="activeTab = tab.id"
+            @click="activeTab = 'office'"
             :class="[
               'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
-              activeTab === tab.id
+              activeTab === 'office'
                 ? 'bg-primary text-white'
                 : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
             ]"
           >
-            <component :is="tab.icon" class="w-4 h-4" />
-            {{ tab.label }}
+            <Building2 class="w-4 h-4" />
+            Office Settings
+          </button>
+          <button
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+            @click="activeTab = 'users'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'users'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Users class="w-4 h-4" />
+            User Management
+          </button>
+          <button
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+            @click="activeTab = 'security'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'security'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Shield class="w-4 h-4" />
+            Security
+          </button>
+          <button
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+            @click="activeTab = 'backup'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'backup'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Download class="w-4 h-4" />
+            Backup
+          </button>
+          <button
+            @click="activeTab = 'about'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'about'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Info class="w-4 h-4" />
+            About
           </button>
         </nav>
       </div>
@@ -409,7 +457,7 @@ onMounted(() => {
 
         <!-- Add/Edit User Modal -->
         <Modal v-model="showAddUserModal" :title="editingUser ? 'Edit User' : 'Add User'" size="md">
-          <form @submit.prevent="saveUser" class="space-y-4">
+          <form @submit.prevent="saveUser" id="user-form" class="space-y-4">
             <div>
               <label class="label-field">Full Name *</label>
               <input v-model="userForm.full_name" type="text" class="input-field" required />
@@ -437,25 +485,28 @@ onMounted(() => {
               <label class="label-field">Phone</label>
               <input v-model="userForm.phone" type="tel" class="input-field" placeholder="+234..." />
             </div>
-
-            <template #footer>
-              <button type="button" @click="showAddUserModal = false; editingUser = null" class="btn-secondary">Cancel</button>
-              <button type="submit" class="btn-primary">{{ editingUser ? 'Update' : 'Create' }} User</button>
-            </template>
           </form>
+
+          <template #footer>
+            <button type="button" @click="showAddUserModal = false; editingUser = null" class="btn-secondary">Cancel</button>
+            <button type="submit" form="user-form" class="btn-primary">{{ editingUser ? 'Update' : 'Create' }} User</button>
+          </template>
         </Modal>
 
         <!-- Reset Password Modal -->
         <Modal v-model="showResetPasswordModal" title="Reset User Password" size="md">
-          <p class="text-text-secondary">Enter a new password for the selected user.</p>
-          <div class="mt-4">
-            <label class="label-field">New Password *</label>
-            <input v-model="userForm.password" type="password" class="input-field" required autocomplete="new-password" minlength="6" />
-            <p class="text-xs text-text-secondary mt-1">Minimum 6 characters</p>
-          </div>
+          <form @submit.prevent="resetUserPassword" id="reset-form" class="space-y-4">
+            <p class="text-text-secondary">Enter a new password for the selected user.</p>
+            <div class="mt-4">
+              <label class="label-field">New Password *</label>
+              <input v-model="userForm.password" type="password" class="input-field" required autocomplete="new-password" minlength="6" />
+              <p class="text-xs text-text-secondary mt-1">Minimum 6 characters</p>
+            </div>
+          </form>
+
           <template #footer>
             <button @click="showResetPasswordModal = false; userToReset = null" class="btn-secondary">Cancel</button>
-            <button @click="resetUserPassword" class="btn-primary">Reset Password</button>
+            <button type="submit" form="reset-form" class="btn-primary">Reset Password</button>
           </template>
         </Modal>
       </div>

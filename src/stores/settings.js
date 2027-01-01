@@ -4,7 +4,7 @@ import { ref, computed } from 'vue';
 import { db } from '@/services/db';
 
 export const useSettingsStore = defineStore('settings', () => {
-  const settings = ref<Record<string, string>>({});
+  const settings = ref({});
   const isLoading = ref(false);
 
   const stateName = computed(() => settings.value.state_name || 'Kogi State');
@@ -13,11 +13,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const nextSlipNumber = computed(() => parseInt(settings.value.next_slip_number || '1', 10));
   const mustChangePassword = computed(() => settings.value.must_change_password === '1');
 
-  async function loadSettings(): Promise<void> {
+  async function loadSettings() {
     isLoading.value = true;
     try {
       const rows = await db.select(`SELECT key, value FROM settings`);
-      const newSettings: Record<string, string> = {};
+      const newSettings = {};
       for (const row of rows) {
         newSettings[row.key] = row.value;
       }
@@ -29,7 +29,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function updateSetting(key: string, value: string): Promise<boolean> {
+  async function updateSetting(key, value) {
     try {
       await db.execute(
         `UPDATE settings SET value = ?, updated_at = ? WHERE key = ?`,
@@ -43,7 +43,7 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
-  async function updateMultiple(updates: Record<string, string>): Promise<boolean> {
+  async function updateMultiple(updates) {
     try {
       const statements = Object.entries(updates).map(([key, value]) => ({
         sql: `UPDATE settings SET value = ?, updated_at = ? WHERE key = ?`,

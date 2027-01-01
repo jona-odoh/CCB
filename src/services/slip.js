@@ -2,23 +2,7 @@
 import { db } from './db';
 import QRCode from 'qrcode';
 
-export interface SlipData {
-  slipNumber: string;
-  dateReceived: string;
-  declarantName: string;
-  staffId: string;
-  rank: string;
-  gradeLevel: string;
-  organization: string;
-  department: string;
-  declarationType: string;
-  formSerialNumber: string;
-  nextDueDate: string | null;
-  receivedBy: string;
-  officeName: string;
-}
-
-export async function generateSlipNumber(): Promise<string> {
+export async function generateSlipNumber() {
   // Get settings in a transaction
   const settings = await db.select(
     `SELECT value FROM settings WHERE key IN ('slip_prefix', 'next_slip_number')`
@@ -43,7 +27,7 @@ export async function generateSlipNumber(): Promise<string> {
   return slipNumber;
 }
 
-export async function getSlipSettings(): Promise<{ prefix: string; nextNumber: number }> {
+export async function getSlipSettings() {
   const settings = await db.select(
     `SELECT value FROM settings WHERE key IN ('slip_prefix', 'next_slip_number')`
   );
@@ -54,14 +38,14 @@ export async function getSlipSettings(): Promise<{ prefix: string; nextNumber: n
   return { prefix, nextNumber };
 }
 
-export async function getOfficeName(): Promise<string> {
+export async function getOfficeName() {
   const result = await db.selectOne(
     `SELECT value FROM settings WHERE key = 'office_name'`
   );
   return result?.value || 'Code of Conduct Bureau, State Office';
 }
 
-export async function generateQRCode(slipNumber: string, declarantName: string, dateSubmitted: string): Promise<string> {
+export async function generateQRCode(slipNumber, declarantName, dateSubmitted) {
   const qrContent = `CCB|${slipNumber}|${declarantName}|${dateSubmitted}`;
   return QRCode.toDataURL(qrContent, {
     width: 128,
@@ -73,7 +57,7 @@ export async function generateQRCode(slipNumber: string, declarantName: string, 
   });
 }
 
-export function formatDeclarationType(type: string): string {
+export function formatDeclarationType(type) {
   switch (type) {
     case 'entry': return 'Entry (4 Years)';
     case 'periodic': return 'Periodic (4 Years)';
@@ -82,7 +66,7 @@ export function formatDeclarationType(type: string): string {
   }
 }
 
-export function formatDateForSlip(dateStr: string): string {
+export function formatDateForSlip(dateStr) {
   if (!dateStr) return '';
   const date = new Date(dateStr + 'T00:00:00');
   return date.toLocaleDateString('en-GB', {

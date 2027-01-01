@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -28,7 +28,7 @@ const navItems = [
   { name: 'Settings', path: '/settings', icon: Settings, roles: ['director', 'admin'] },
 ].filter(item => !item.roles || item.roles.includes(authStore.userRole));
 
-function logout(): void {
+function logout() {
   authStore.logout();
   router.push('/login');
 }

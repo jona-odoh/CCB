@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -13,7 +13,7 @@ const showPassword = ref(false);
 const isLoading = ref(false);
 const error = ref('');
 
-async function handleLogin(): Promise<void> {
+async function handleLogin() {
   error.value = '';
   isLoading.value = true;
 
@@ -26,7 +26,7 @@ async function handleLogin(): Promise<void> {
   isLoading.value = false;
 }
 
-function togglePasswordVisibility(): void {
+function togglePasswordVisibility() {
   showPassword.value = !showPassword.value;
 }
 

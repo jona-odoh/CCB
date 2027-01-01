@@ -5,15 +5,9 @@ import { db } from '@/services/db';
 import * as crypto from 'crypto-js';
 
 export const useAuthStore = defineStore('auth', () => {
-  const user = ref<{
-    id: string;
-    full_name: string;
-    username: string;
-    role: string;
-    phone: string;
-  } | null>(null);
+  const user = ref(null);
   const isLoading = ref(false);
-  const error = ref<string | null>(null);
+  const error = ref(null);
 
   const isAuthenticated = computed(() => !!user.value);
   const userRole = computed(() => user.value?.role || '');
@@ -23,11 +17,11 @@ export const useAuthStore = defineStore('auth', () => {
   const isVerification = computed(() => ['director', 'admin', 'verification'].includes(user.value?.role || ''));
   const isViewer = computed(() => user.value?.role === 'viewer');
 
-  function hashPassword(password: string): string {
+  function hashPassword(password) {
     return crypto.SHA256(password).toString(crypto.enc.Hex);
   }
 
-  async function initAuth(): Promise<void> {
+  async function initAuth() {
     const stored = localStorage.getItem('ccb_auth_user');
     if (stored) {
       try {
@@ -54,7 +48,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(username: string, password: string): Promise<boolean> {
+  async function login(username, password) {
     isLoading.value = true;
     error.value = null;
 
@@ -108,12 +102,12 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function logout(): void {
+  function logout() {
     user.value = null;
     localStorage.removeItem('ccb_auth_user');
   }
 
-  async function changePassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; error?: string }> {
+  async function changePassword(currentPassword, newPassword) {
     if (!user.value) return { success: false, error: 'Not authenticated' };
 
     const hashedCurrent = hashPassword(currentPassword);
@@ -141,7 +135,7 @@ export const useAuthStore = defineStore('auth', () => {
     return { success: true };
   }
 
-  async function resetUserPassword(userId: string, newPassword: string): Promise<{ success: boolean; error?: string }> {
+  async function resetUserPassword(userId, newPassword) {
     const hashed = hashPassword(newPassword);
     const result = await db.execute(
       `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
@@ -150,11 +144,11 @@ export const useAuthStore = defineStore('auth', () => {
     return { success: result.rows_affected > 0 };
   }
 
-  function getMustChangePassword(): boolean {
+  function getMustChangePassword() {
     return localStorage.getItem('ccb_must_change_password') === '1';
   }
 
-  function setMustChangePassword(value: boolean): void {
+  function setMustChangePassword(value) {
     localStorage.setItem('ccb_must_change_password', value ? '1' : '0');
   }
 

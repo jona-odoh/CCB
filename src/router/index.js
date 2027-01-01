@@ -74,7 +74,7 @@ router.beforeEach(async (to, from, next) => {
 
   // Check role permissions
   if (to.meta.roles) {
-    const allowedRoles = to.meta.roles as string[];
+    const allowedRoles = to.meta.roles;
     if (!allowedRoles.includes(authStore.userRole)) {
       return next({ name: 'Dashboard' });
     }

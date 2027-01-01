@@ -2,14 +2,7 @@
 import { db } from './db';
 import { useAuthStore } from '@/stores/auth';
 
-export interface AuditLogEntry {
-  action: string;
-  entity?: string;
-  entityId?: string;
-  details?: Record<string, any>;
-}
-
-export async function logAudit(entry: AuditLogEntry): Promise<void> {
+export async function logAudit(entry) {
   try {
     const authStore = useAuthStore.getState?.() || { user: null };
     const userId = authStore.user?.id || null;
@@ -37,19 +30,19 @@ export async function logAudit(entry: AuditLogEntry): Promise<void> {
 
 // Convenience functions
 export const audit = {
-  login: (userId: string, userName: string) =>
+  login: (userId, userName) =>
     logAudit({ action: 'login', entity: 'user', entityId: userId, details: { userName } }),
 
-  create: (entity: string, entityId: string, details?: Record<string, any>) =>
+  create: (entity, entityId, details) =>
     logAudit({ action: 'create', entity, entityId, details }),
 
-  update: (entity: string, entityId: string, details?: Record<string, any>) =>
+  update: (entity, entityId, details) =>
     logAudit({ action: 'update', entity, entityId, details }),
 
-  delete: (entity: string, entityId: string, details?: Record<string, any>) =>
+  delete: (entity, entityId, details) =>
     logAudit({ action: 'delete', entity, entityId, details }),
 
-  printSlip: (declarationId: string, slipNumber: string, declarantName: string) =>
+  printSlip: (declarationId, slipNumber, declarantName) =>
     logAudit({
       action: 'print_slip',
       entity: 'declaration',
@@ -57,6 +50,6 @@ export const audit = {
       details: { slipNumber, declarantName },
     }),
 
-  import: (entity: string, count: number, details?: Record<string, any>) =>
+  import: (entity, count, details) =>
     logAudit({ action: 'import', entity, details: { count, ...details } }),
 };

@@ -1,38 +1,41 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { Printer, X, Download } from 'lucide-vue-next';
 import { generateQRCode, formatDateForSlip, formatDeclarationType } from '@/services/slip';
 
-interface Props {
-  modelValue: boolean;
-  slipData: {
-    slipNumber: string;
-    dateReceived: string;
-    declarantName: string;
-    staffId: string;
-    rank: string;
-    gradeLevel: string;
-    organization: string;
-    department: string;
-    declarationType: string;
-    formSerialNumber: string;
-    nextDueDate: string | null;
-    receivedBy: string;
-    officeName: string;
-  } | null;
-}
+// Type definitions as JSDoc comments
+/**
+ * @typedef {Object} SlipData
+ * @property {string} slipNumber
+ * @property {string} dateReceived
+ * @property {string} declarantName
+ * @property {string} staffId
+ * @property {string} rank
+ * @property {string} gradeLevel
+ * @property {string} organization
+ * @property {string} department
+ * @property {string} declarationType
+ * @property {string} formSerialNumber
+ * @property {string|null} nextDueDate
+ * @property {string} receivedBy
+ * @property {string} officeName
+ */
+/**
+ * @typedef {Object} Props
+ * @property {boolean} modelValue
+ * @property {SlipData|null} slipData
+ */
 
-const props = defineProps<Props>();
-const emit = defineEmits<{
-  'update:modelValue': [value: boolean];
-  close: [];
-  printed: [];
-}>();
+const props = defineProps([
+  'modelValue',
+  'slipData',
+]);
+const emit = defineEmits(['update:modelValue', 'close', 'printed']);
 
-const qrCodeDataUrl = ref<string>('');
+const qrCodeDataUrl = ref('');
 const isGeneratingQR = ref(false);
 
-async function generateQR(): Promise<void> {
+async function generateQR() {
   if (!props.slipData) return;
   isGeneratingQR.value = true;
   try {
@@ -58,7 +61,7 @@ watch(() => props.modelValue, (val) => {
   }
 });
 
-function handlePrint(): void {
+function handlePrint() {
   // Focus the print area and trigger print
   const printContent = document.getElementById('slip-print-content');
   if (printContent) {
@@ -68,7 +71,7 @@ function handlePrint(): void {
   emit('printed');
 }
 
-function handleClose(): void {
+function handleClose() {
   emit('update:modelValue', false);
   emit('close');
 }

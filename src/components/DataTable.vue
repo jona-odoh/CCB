@@ -1,52 +1,57 @@
-<script setup lang="ts">
+<script setup>
 import { ref, computed } from 'vue';
+import { Inbox } from 'lucide-vue-next';
 
-interface Column {
-  key: string;
-  label: string;
-  sortable?: boolean;
-  render?: (row: any) => any;
-  class?: string;
-}
+// Type definitions as JSDoc comments
+/**
+ * @typedef {Object} Column
+ * @property {string} key
+ * @property {string} label
+ * @property {boolean} [sortable]
+ * @property {Function} [render]
+ * @property {string} [class]
+ */
+/**
+ * @typedef {Object} Props
+ * @property {Column[]} columns
+ * @property {any[]} data
+ * @property {boolean} [loading]
+ * @property {string} [emptyMessage]
+ * @property {Component} [emptyIcon]
+ * @property {boolean} [sortable]
+ * @property {string} [defaultSortKey]
+ * @property {'asc'|'desc'} [defaultSortOrder]
+ * @property {string} [rowKey]
+ * @property {Function} [onRowClick]
+ * @property {boolean} [striped]
+ * @property {boolean} [hoverable]
+ */
 
-interface Props {
-  columns: Column[];
-  data: any[];
-  loading?: boolean;
-  emptyMessage?: string;
-  emptyIcon?: string;
-  sortable?: boolean;
-  defaultSortKey?: string;
-  defaultSortOrder?: 'asc' | 'desc';
-  rowKey?: string;
-  onRowClick?: (row: any) => void;
-  striped?: boolean;
-  hoverable?: boolean;
-}
-
-const props = withDefaults(defineProps<Props>(), {
-  loading: false,
-  emptyMessage: 'No records found',
-  emptyIcon: 'Inbox',
-  sortable: true,
-  rowKey: 'id',
-  striped: true,
-  hoverable: true,
+const props = defineProps({
+  columns: { type: Array, required: true },
+  data: { type: Array, required: true },
+  loading: { type: Boolean, default: false },
+  emptyMessage: { type: String, default: 'No records found' },
+  emptyIcon: { type: Object, default: null },
+  sortable: { type: Boolean, default: true },
+  defaultSortKey: { type: String, default: '' },
+  defaultSortOrder: { type: String, default: 'asc' },
+  rowKey: { type: String, default: 'id' },
+  onRowClick: { type: Function, default: null },
+  striped: { type: Boolean, default: true },
+  hoverable: { type: Boolean, default: true },
 });
 
-const emit = defineEmits<{
-  sort: [key: string, order: 'asc' | 'desc'];
-  rowClick: [row: any];
-}>();
+const emit = defineEmits(['sort', 'rowClick']);
 
-const sortKey = ref<string | null>(props.defaultSortKey || null);
-const sortOrder = ref<'asc' | 'desc'>(props.defaultSortOrder || 'asc');
+const sortKey = ref(null);
+const sortOrder = ref('asc');
 
 const sortedData = computed(() => {
   if (!sortKey.value || !props.sortable) return props.data;
   return [...props.data].sort((a, b) => {
-    const aVal = a[sortKey.value!];
-    const bVal = b[sortKey.value!];
+    const aVal = a[sortKey.value];
+    const bVal = b[sortKey.value];
     if (aVal === null || aVal === undefined) return 1;
     if (bVal === null || bVal === undefined) return -1;
     const comparison = aVal > bVal ? 1 : aVal < bVal ? -1 : 0;
@@ -54,7 +59,7 @@ const sortedData = computed(() => {
   });
 });
 
-function handleSort(key: string): void {
+function handleSort(key) {
   if (!props.sortable) return;
   if (sortKey.value === key) {
     sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc';
@@ -65,7 +70,7 @@ function handleSort(key: string): void {
   emit('sort', sortKey.value, sortOrder.value);
 }
 
-function getSortIcon(key: string): string {
+function getSortIcon(key) {
   if (sortKey.value !== key) return '↕';
   return sortOrder.value === 'asc' ? '↑' : '↓';
 }
@@ -106,7 +111,16 @@ function getSortIcon(key: string): string {
         >
           <td :colspan="columns.length" class="px-4 py-12 text-center">
             <div class="flex flex-col items-center gap-3 text-text-secondary">
-              <component :is="props.emptyIcon" class="w-12 h-12 text-gray-300" />
+              <component
+                v-if="props.emptyIcon"
+                :is="props.emptyIcon"
+                class="w-12 h-12 text-gray-300"
+              />
+              <component
+                v-else
+                :is="Inbox"
+                class="w-12 h-12 text-gray-300"
+              />
               <p class="text-sm">{{ props.emptyMessage }}</p>
             </div>
           </td>
@@ -127,10 +141,7 @@ function getSortIcon(key: string): string {
             :key="col.key"
             :class="col.class"
           >
-            <component
-              v-if="col.render"
-              :is="col.render(row)"
-            />
+            <span v-if="col.render" v-html="col.render(row)" />
             <span v-else>{{ row[col.key] }}</span>
           </td>
         </tr>

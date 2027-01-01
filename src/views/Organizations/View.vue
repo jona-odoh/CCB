@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -6,7 +6,7 @@ import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
-import { router } from '@/router';
+import router from '@/router';
 import {
   Building2,
   Users,
@@ -26,10 +26,10 @@ const route = useRoute();
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.isAdmin || authStore.isDirector);
 
-const orgId = route.params.id as string;
+const orgId = route.params.id;
 const isLoading = ref(false);
-const organization = ref<any>(null);
-const declarants = ref<any[]>([]);
+const organization = ref(null);
+const declarants = ref([]);
 const showEditModal = ref(false);
 const formData = ref({
   name: '',
@@ -56,7 +56,7 @@ const stats = computed(() => {
   return { total, submitted, notSubmitted, verified, rate: total > 0 ? Math.round((submitted / total) * 100) : 0 };
 });
 
-async function loadOrganization(): Promise<void> {
+async function loadOrganization() {
   isLoading.value = true;
   try {
     const org = await db.selectOne(`SELECT * FROM organizations WHERE id = ? AND deleted_at IS NULL`, [orgId]);
@@ -79,13 +79,13 @@ async function loadOrganization(): Promise<void> {
   }
 }
 
-function openEditModal(): void {
+function openEditModal() {
   if (!organization.value) return;
   formData.value = { ...organization.value };
   showEditModal.value = true;
 }
 
-async function handleSubmit(): Promise<void> {
+async function handleSubmit() {
   if (!organization.value) return;
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -125,11 +125,11 @@ async function handleSubmit(): Promise<void> {
   }
 }
 
-function goBack(): void {
+function goBack() {
   router.push('/organizations');
 }
 
-function getStatusClass(status: string): string {
+function getStatusClass(status) {
   switch (status) {
     case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
@@ -141,7 +141,7 @@ function getStatusClass(status: string): string {
   }
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -310,16 +310,21 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="isLoading" v-for="i in 3" :key="i" class="animate-pulse">
-                <td colspan="8"><div class="h-12 bg-gray-100" /></td>
-              </tr>
-              <tr v-else-if="declarants.length === 0">
-                <td colspan="8" class="px-4 py-8 text-center text-text-secondary">
-                  <Users class="w-12 h-12 mx-auto text-gray-300 mb-2" />
-                  <p>No declarants in this organization</p>
-                </td>
-              </tr>
-              <tr v-else v-for="decl in declarants" :key="decl.id">
+              <template v-if="isLoading">
+                <tr v-for="i in 3" :key="i" class="animate-pulse">
+                  <td colspan="8"><div class="h-12 bg-gray-100" /></td>
+                </tr>
+              </template>
+              <template v-else-if="declarants.length === 0">
+                <tr>
+                  <td colspan="8" class="px-4 py-8 text-center text-text-secondary">
+                    <Users class="w-12 h-12 mx-auto text-gray-300 mb-2" />
+                    <p>No declarants in this organization</p>
+                  </td>
+                </tr>
+              </template>
+              <template v-else>
+                <tr v-for="decl in declarants" :key="decl.id">
                 <td class="font-medium">{{ decl.full_name }}</td>
                 <td>{{ decl.staff_id || '—' }}</td>
                 <td>{{ decl.rank || '—' }} / {{ decl.grade_level || '—' }}</td>
@@ -341,6 +346,7 @@ onMounted(() => {
                   </router-link>
                 </td>
               </tr>
+              </template>
             </tbody>
           </table>
         </div>
@@ -349,7 +355,7 @@ onMounted(() => {
 
     <!-- Edit Modal -->
     <Modal v-model="showEditModal" title="Edit Organization" size="lg">
-      <form @submit.prevent="handleSubmit" class="space-y-4">
+      <form @submit.prevent="handleSubmit" id="org-view-edit-form" class="space-y-4">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label class="label-field">Name *</label>
@@ -424,15 +430,15 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="formData.notes" rows="3" class="input-field" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Edit class="w-4 h-4 mr-1" />
-            Update Organization
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showEditModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="org-view-edit-form" class="btn-primary">
+          <Edit class="w-4 h-4 mr-1" />
+          Update Organization
+        </button>
+      </template>
     </Modal>
   </div>
 </template>

@@ -1,4 +1,4 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
@@ -25,9 +25,9 @@ const isLoading = ref(false);
 const searchQuery = ref('');
 const orgFilter = ref('');
 const cycleFilter = ref('');
-const organizations = ref<any[]>([]);
-const defaulters = ref<any[]>([]);
-const years = ref<number[]>([]);
+const organizations = ref([]);
+const defaulters = ref([]);
+const years = ref([]);
 
 const columns = [
   { key: 'full_name', label: 'Full Name', sortable: true },
@@ -40,7 +40,7 @@ const columns = [
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
-async function loadData(): Promise<void> {
+async function loadData() {
   isLoading.value = true;
   try {
     // Load organizations
@@ -64,7 +64,7 @@ async function loadData(): Promise<void> {
       JOIN organizations o ON o.id = d.organization_id
       WHERE d.status = 'not_submitted' AND d.deleted_at IS NULL AND o.deleted_at IS NULL
     `;
-    const params: any[] = [];
+    const params = [];
 
     if (searchQuery.value) {
       sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ?)`;
@@ -90,18 +90,18 @@ async function loadData(): Promise<void> {
   }
 }
 
-function viewDeclarant(declarantId: string): void {
+function viewDeclarant(declarantId) {
   router.push(`/declarants/${declarantId}`);
 }
 
-function exportDefaulters(): void {
+function exportDefaulters() {
   if (defaulters.value.length === 0) {
     alert('No defaulters to export');
     return;
   }
 
   // Group by MDA for the export
-  const grouped: Record<string, any[]> = {};
+  const grouped = {};
   for (const d of defaulters.value) {
     if (!grouped[d.organization_name]) {
       grouped[d.organization_name] = [];
@@ -140,14 +140,14 @@ function exportDefaulters(): void {
   XLSX.writeFile(wb, `Defaulters_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-function printDefaultersList(): void {
+function printDefaultersList() {
   if (defaulters.value.length === 0) {
     alert('No defaulters to print');
     return;
   }
 
   // Group by MDA
-  const grouped: Record<string, any[]> = {};
+  const grouped = {};
   for (const d of defaulters.value) {
     if (!grouped[d.organization_name]) {
       grouped[d.organization_name] = [];
@@ -248,7 +248,7 @@ function printDefaultersList(): void {
   printWindow.print();
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',

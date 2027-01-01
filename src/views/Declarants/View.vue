@@ -1,10 +1,10 @@
-<script setup lang="ts">
+<script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
-import { router } from '@/router';
+import router from '@/router';
 import {
   Users,
   ArrowLeft,
@@ -23,11 +23,11 @@ const route = useRoute();
 const authStore = useAuthStore();
 const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
 
-const declarantId = route.params.id as string;
+const declarantId = route.params.id;
 const isLoading = ref(false);
-const declarant = ref<any>(null);
-const declarations = ref<any[]>([]);
-const organizations = ref<any[]>([]);
+const declarant = ref(null);
+const declarations = ref([]);
+const organizations = ref([]);
 const showReceiveModal = ref(false);
 const receiveForm = ref({
   declarant_id: '',
@@ -47,7 +47,7 @@ const stats = computed(() => {
   return { total, submitted, pending };
 });
 
-async function loadDeclarant(): Promise<void> {
+async function loadDeclarant() {
   isLoading.value = true;
   try {
     const decl = await db.selectOne(
@@ -85,7 +85,7 @@ async function loadDeclarant(): Promise<void> {
   }
 }
 
-function openReceiveModal(): void {
+function openReceiveModal() {
   if (!declarant.value) return;
   receiveForm.value = {
     declarant_id: declarant.value.id,
@@ -99,7 +99,7 @@ function openReceiveModal(): void {
   showReceiveModal.value = true;
 }
 
-async function handleReceiveDeclaration(): Promise<void> {
+async function handleReceiveDeclaration() {
   const slipService = await import('@/services/slip');
   const slipNumber = await slipService.generateSlipNumber();
   const officeName = await slipService.getOfficeName();
@@ -109,7 +109,7 @@ async function handleReceiveDeclaration(): Promise<void> {
     ? slipService.addYears(receiveForm.value.date_submitted, 4)
     : null;
 
-  const declarationId = crypto.randomUUID();
+  const declarationId = globalThis.crypto.randomUUID();
 
   try {
     await db.transaction([
@@ -176,7 +176,7 @@ async function handleReceiveDeclaration(): Promise<void> {
   }
 }
 
-function formatDate(dateStr: string): string {
+function formatDate(dateStr) {
   if (!dateStr) return '—';
   return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {
     day: '2-digit',
@@ -185,7 +185,7 @@ function formatDate(dateStr: string): string {
   });
 }
 
-function getStatusClass(status: string): string {
+function getStatusClass(status) {
   switch (status) {
     case 'submitted': return 'bg-status-submitted-bg text-status-submitted-text';
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
@@ -197,7 +197,7 @@ function getStatusClass(status: string): string {
   }
 }
 
-function getVerificationStatusClass(status: string): string {
+function getVerificationStatusClass(status) {
   switch (status) {
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
     case 'queried': return 'bg-status-queried-bg text-status-queried-text';
@@ -205,7 +205,7 @@ function getVerificationStatusClass(status: string): string {
   }
 }
 
-function formatDeclarationType(type: string): string {
+function formatDeclarationType(type) {
   switch (type) {
     case 'entry': return 'Entry (4 Years)';
     case 'periodic': return 'Periodic (4 Years)';
@@ -214,7 +214,7 @@ function formatDeclarationType(type: string): string {
   }
 }
 
-function goBack(): void {
+function goBack() {
   router.push('/declarants');
 }
 
@@ -319,16 +319,21 @@ onMounted(() => {
             </tr>
           </thead>
           <tbody>
-            <tr v-if="isLoading" v-for="i in 3" :key="i" class="animate-pulse">
-              <td colspan="7"><div class="h-12 bg-gray-100" /></td>
-            </tr>
-            <tr v-else-if="declarations.length === 0">
-              <td colspan="7" class="px-4 py-8 text-center text-text-secondary">
-                <FileText class="w-12 h-12 mx-auto text-gray-300 mb-2" />
-                <p>No declarations yet</p>
-              </td>
-            </tr>
-            <tr v-else v-for="decl in declarations" :key="decl.id">
+            <template v-if="isLoading">
+              <tr v-for="i in 3" :key="i" class="animate-pulse">
+                <td colspan="7"><div class="h-12 bg-gray-100" /></td>
+              </tr>
+            </template>
+            <template v-else-if="declarations.length === 0">
+              <tr>
+                <td colspan="7" class="px-4 py-8 text-center text-text-secondary">
+                  <FileText class="w-12 h-12 mx-auto text-gray-300 mb-2" />
+                  <p>No declarations yet</p>
+                </td>
+              </tr>
+            </template>
+            <template v-else>
+              <tr v-for="decl in declarations" :key="decl.id">
               <td class="font-mono text-sm text-primary">{{ decl.slip_number }}</td>
               <td>{{ formatDeclarationType(decl.declaration_type) }}</td>
               <td>{{ formatDate(decl.date_submitted) }}</td>
@@ -349,6 +354,7 @@ onMounted(() => {
                 </button>
               </td>
             </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -356,7 +362,7 @@ onMounted(() => {
 
     <!-- Receive Declaration Modal -->
     <Modal v-model="showReceiveModal" title="Receive Declaration" size="lg">
-      <form @submit.prevent="handleReceiveDeclaration" class="space-y-4">
+      <form @submit.prevent="handleReceiveDeclaration" id="receive-form" class="space-y-4">
         <div v-if="declarant" class="p-3 bg-green-50 border border-green-200 rounded-lg">
           <p class="text-sm font-medium text-green-800">{{ declarant.full_name }}</p>
           <p class="text-xs text-green-700">{{ declarant.organization_name }} · {{ declarant.staff_id || 'No Staff ID' }}</p>
@@ -389,15 +395,15 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="receiveForm.notes" rows="3" class="input-field" placeholder="Any additional notes" />
         </div>
-
-        <template #footer>
-          <button type="button" @click="showReceiveModal = false" class="btn-secondary">Cancel</button>
-          <button type="submit" class="btn-primary">
-            <Plus class="w-4 h-4 mr-1" />
-            Submit & Generate Slip
-          </button>
-        </template>
       </form>
+
+      <template #footer>
+        <button type="button" @click="showReceiveModal = false" class="btn-secondary">Cancel</button>
+        <button type="submit" form="receive-form" class="btn-primary">
+          <Plus class="w-4 h-4 mr-1" />
+          Submit & Generate Slip
+        </button>
+      </template>
     </Modal>
   </div>
 </template>
