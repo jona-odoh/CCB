@@ -77,22 +77,36 @@ class DatabaseService {
     }
   }
 
-  // Helper to generate UUID v4
+  // Instance methods delegating to statics (for db.xxx() calls across the app)
+  generateId() {
+    return DatabaseService.generateId();
+  }
+
+  nowISO() {
+    return DatabaseService.nowISO();
+  }
+
+  todayISO() {
+    return DatabaseService.todayISO();
+  }
+
+  addYears(dateStr, years) {
+    return DatabaseService.addYears(dateStr, years);
+  }
+
+  // Static helpers (kept for any direct DatabaseService.xxx() calls)
   static generateId() {
     return globalThis.crypto.randomUUID();
   }
 
-  // Helper to get current ISO datetime string
   static nowISO() {
     return new Date().toISOString().slice(0, 19).replace('T', ' ');
   }
 
-  // Helper to get current ISO date string
   static todayISO() {
     return new Date().toISOString().slice(0, 10);
   }
 
-  // Helper to add years to a date string
   static addYears(dateStr, years) {
     const date = new Date(dateStr + 'T00:00:00');
     date.setFullYear(date.getFullYear() + years);
