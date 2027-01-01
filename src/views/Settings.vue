@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { db } from '@/services/db';
@@ -50,6 +50,8 @@ const issuingSettings = ref({
 
 // User Management
 const users = ref([]);
+const usersLoading = ref(false);
+const usersError = ref(null);
 const showAddUserModal = ref(false);
 const showResetPasswordModal = ref(false);
 const editingUser = ref(null);
@@ -108,6 +110,8 @@ async function loadData() {
 }
 
 async function loadUsers() {
+  usersLoading.value = true;
+  usersError.value = null;
   try {
     const rows = await db.select(
       `SELECT id, full_name, username, role, phone, is_active, last_login_at, created_at FROM users ORDER BY created_at DESC`
@@ -115,8 +119,18 @@ async function loadUsers() {
     users.value = rows;
   } catch (error) {
     console.error('Failed to load users:', error);
+    usersError.value = String(error?.message || error);
+    users.value = [];
+  } finally {
+    usersLoading.value = false;
   }
 }
+
+watch(() => activeTab.value, (newTab) => {
+  if (newTab === 'users') {
+    loadUsers();
+  }
+});
 
 async function saveOfficeSettings() {
   isSaving.value = true;
@@ -579,8 +593,32 @@ onMounted(() => {
           </button>
         </div>
 
-        <div class="overflow-x-auto">
-          <table class="table">
+        <!-- Error state -->
+        <div v-if="usersError" class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          <div class="flex items-center gap-2">
+            <AlertTriangle class="w-5 h-5 flex-shrink-0" />
+            <span>Failed to load users: {{ usersError }}</span>
+          </div>
+          <button @click="loadUsers" class="mt-2 btn-secondary btn-sm">Retry</button>
+        </div>
+
+        <div v-else class="overflow-x-auto">
+          <!-- Loading state -->
+          <div v-if="usersLoading" class="text-center py-8">
+            <div class="inline-flex items-center gap-2 text-text-secondary">
+              <div class="w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+              <span>Loading users...</span>
+            </div>
+          </div>
+
+          <!-- Empty state -->
+          <div v-else-if="users.length === 0" class="text-center py-8">
+            <Users class="w-12 h-12 mx-auto text-gray-300 mb-2" />
+            <p class="text-text-secondary">No users found</p>
+          </div>
+
+          <!-- Table -->
+          <table v-else class="table">
             <thead>
               <tr>
                 <th>Name</th>
