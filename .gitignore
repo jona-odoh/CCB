@@ -22,3 +22,21 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# License keys - PRIVATE KEYS MUST NEVER BE COMMITTED
+tools/keygen/private_key.pem
+tools/keygen/keys/private_key.pem
+tools/keygen/*.pem
+tools/keygen/license_*.txt
+
+# Tauri build artifacts
+src-tauri/target
+*.app
+*.dmg
+*.exe
+*.msi
+
+# Database files (generated at runtime)
+*.db
+*.db-*
+ccb_backup.db*

@@ -23,6 +23,7 @@ import {
   Shield,
   Info,
   Trash2,
+  Key,
 } from 'lucide-vue-next';
 
 const authStore = useAuthStore();
@@ -81,6 +82,7 @@ const tabs = computed(() => [
   { id: 'users', label: 'User Management', icon: Users, roles: ['director', 'admin'] },
   { id: 'security', label: 'Security', icon: Shield, roles: ['director', 'admin'] },
   { id: 'backup', label: 'Backup', icon: Download, roles: ['director', 'admin'] },
+  { id: 'license', label: 'License', icon: Key, roles: ['director', 'admin'] },
   { id: 'about', label: 'About', icon: Info },
 ].filter(t => !t.roles || t.roles.includes(authStore.userRole)));
 
@@ -464,6 +466,19 @@ onMounted(() => {
             Backup
           </button>
           <button
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+            @click="activeTab = 'license'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'license'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Key class="w-4 h-4" />
+            License
+          </button>
+          <button
             @click="activeTab = 'about'"
             :class="[
               'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
@@ -787,6 +802,24 @@ onMounted(() => {
           <p class="text-xs text-text-secondary mt-4 text-center">
             Backup creates a copy of the database file (ccb.db) including all organizations, declarants, declarations, users, settings, and audit logs.
           </p>
+        </div>
+      </div>
+
+      <!-- License Tab -->
+      <div v-if="activeTab === 'license'" class="p-6 space-y-6">
+        <div class="card p-6 max-w-3xl">
+          <div class="flex items-center gap-2 mb-4">
+            <Key class="w-5 h-5 text-primary" />
+            <h2 class="text-lg font-semibold text-text-primary">License & Activation</h2>
+          </div>
+          <p class="text-text-secondary mb-6">Manage your CCB State Office license. Click below to open the License page.</p>
+          <button
+            @click="$router.push('/license')"
+            class="btn-primary flex items-center gap-2"
+          >
+            <Key class="w-4 h-4" />
+            Open License Page
+          </button>
         </div>
       </div>
 

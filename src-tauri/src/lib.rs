@@ -44,6 +44,12 @@ pub fn run() {
             description: "reports_indexes",
             sql: include_str!("../migrations/006_reports.sql"),
             kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 7,
+            description: "license_activation",
+            sql: include_str!("../migrations/007_license.sql"),
+            kind: MigrationKind::Up,
         }
     ];
 

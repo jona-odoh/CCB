@@ -88,6 +88,12 @@ const router = createRouter({
       component: () => import('@/views/Settings.vue'),
       meta: { requiresAuth: true, roles: ['director', 'admin'] },
     },
+    {
+      path: '/license',
+      name: 'License',
+      component: () => import('@/views/License.vue'),
+      meta: { requiresAuth: true, roles: ['director', 'admin'] },
+    },
   ],
 });
 

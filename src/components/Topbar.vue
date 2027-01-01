@@ -1,9 +1,16 @@
 <script setup>
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
-import { Search, Bell, User, Shield, ChevronDown } from 'lucide-vue-next';
+import { Search, Bell, User, Shield, ChevronDown, Key, AlertCircle, CheckCircle } from 'lucide-vue-next';
+import { getLicenseState } from '@/services/license';
+
+const icons = {
+  AlertCircle,
+  CheckCircle,
+  Shield,
+};
 
 const router = useRouter();
 const authStore = useAuthStore();
@@ -11,6 +18,15 @@ const settingsStore = useSettingsStore();
 
 const showUserMenu = ref(false);
 const searchQuery = ref('');
+const licenseState = ref(null);
+
+async function loadLicenseState() {
+  licenseState.value = await getLicenseState();
+}
+
+onMounted(() => {
+  loadLicenseState();
+});
 
 const handleSearch = () => {
   if (searchQuery.value.trim()) {
@@ -25,6 +41,28 @@ const handleGlobalSearch = () => {
     searchQuery.value = '';
   }
 };
+
+function getBadgeClass(type) {
+  switch (type) {
+    case 'trial': return 'bg-amber-50 border-amber-200 text-amber-700';
+    case 'licensed': return 'bg-green-50 border-green-200 text-green-700';
+    case 'grace': return 'bg-amber-50 border-amber-200 text-amber-700';
+    case 'expired': return 'bg-red-50 border-red-200 text-red-700';
+    case 'invalid': return 'bg-red-50 border-red-200 text-red-700';
+    default: return 'bg-gray-50 border-gray-200 text-gray-700';
+  }
+}
+
+function getBadgeIcon(type) {
+  switch (type) {
+    case 'trial': return AlertCircle;
+    case 'licensed': return CheckCircle;
+    case 'grace': return AlertCircle;
+    case 'expired': return Shield;
+    case 'invalid': return Shield;
+    default: return Shield;
+  }
+}
 </script>
 
 <template>
@@ -44,10 +82,15 @@ const handleGlobalSearch = () => {
     <!-- Right Side -->
     <div class="flex items-center gap-4">
       <!-- License Badge -->
-      <div class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200">
-        <Shield class="w-4 h-4 text-amber-600" />
-        <span class="text-xs font-medium text-amber-700">Trial License</span>
-      </div>
+      <button
+        @click="() => router.push('/license')"
+        class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full border cursor-pointer transition-colors hover:opacity-80"
+        :class="getBadgeClass(licenseState?.type)"
+        title="Click to view license details"
+      >
+        <component :is="getBadgeIcon(licenseState?.type)" class="w-3.5 h-3.5" />
+        <span class="text-xs font-medium">{{ licenseState?.label || 'Loading...' }}</span>
+      </button>
 
       <!-- Notifications -->
       <button class="relative p-2 rounded-lg hover:bg-gray-100 transition-colors">
@@ -96,6 +139,15 @@ const handleGlobalSearch = () => {
             <Shield class="w-4 h-4" />
             Change Password
           </a>
+          <router-link
+            to="/license"
+            @click="showUserMenu = false"
+            class="flex items-center gap-2 px-4 py-2 text-sm text-text-primary hover:bg-gray-50"
+            v-if="authStore.userRole === 'director' || authStore.userRole === 'admin'"
+          >
+            <Key class="w-4 h-4" />
+            License
+          </router-link>
           <hr class="my-2 border-border" />
           <button
             @click="authStore.logout(); router.push('/login')"

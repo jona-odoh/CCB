@@ -17,6 +17,7 @@ import {
   Activity,
   ClipboardList,
   BarChart2,
+  Key,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -34,6 +35,7 @@ const navItems = [
   { name: 'Activities', path: '/activities', icon: ClipboardList },
   { name: 'Reports', path: '/reports', icon: BarChart2 },
   { name: 'Settings', path: '/settings', icon: Settings, roles: ['director', 'admin'] },
+  { name: 'License', path: '/license', icon: Key, roles: ['director', 'admin'] },
 ].filter(item => !item.roles || item.roles.includes(authStore.userRole));
 
 function logout() {
