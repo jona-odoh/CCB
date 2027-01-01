@@ -25,7 +25,8 @@ ALTER TABLE declarants ADD COLUMN category TEXT CHECK(category IN ('LGPO','SPO',
 ALTER TABLE declarants ADD COLUMN lga TEXT;
 
 -- Declarations: reference_no
-ALTER TABLE declarations ADD COLUMN reference_no TEXT UNIQUE;
+ALTER TABLE declarations ADD COLUMN reference_no TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_declarations_reference_no ON declarations(reference_no);
 
 -- Reference sequences table for atomic increment per category/org/state/year
 CREATE TABLE IF NOT EXISTS reference_sequences (
