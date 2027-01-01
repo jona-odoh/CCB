@@ -34,7 +34,6 @@ const reprintSlipNumber = ref('');
 
 const columns = [
   { key: 'reference_no', label: 'Reference No', sortable: true },
-  { key: 'slip_number', label: 'Slip Number', sortable: true },
   { key: 'declarant_name', label: 'Declarant', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
   { key: 'declaration_type', label: 'Type', sortable: true },

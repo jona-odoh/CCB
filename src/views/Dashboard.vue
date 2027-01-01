@@ -290,7 +290,7 @@ onMounted(async () => {
           <thead>
             <tr>
               <th class="w-8"></th>
-              <th>Slip Number</th>
+              <th>Reference No</th>
               <th>Declarant</th>
               <th>MDA</th>
               <th>Type</th>
@@ -313,7 +313,7 @@ onMounted(async () => {
               <td>
                 <span :class="['status-pill', getStatusClass('submitted')]">Submitted</span>
               </td>
-              <td class="font-mono text-sm text-primary">{{ decl.slip_number }}</td>
+              <td class="font-mono text-sm text-primary">{{ decl.reference_no }}</td>
               <td>{{ decl.declarant_name }}</td>
               <td class="hidden md:table-cell">{{ decl.organization_name }}</td>
               <td class="capitalize">{{ decl.declaration_type }}</td>
@@ -322,7 +322,7 @@ onMounted(async () => {
               <td>
                 <button
                   class="btn-ghost p-1.5 text-primary hover:bg-green-50"
-                  @click="router.push({ name: 'Declarations', query: { reprint: decl.slip_number } })"
+                  @click="router.push({ name: 'Declarations', query: { reprint: decl.reference_no } })"
                   title="Reprint Slip"
                 >
                   <Eye class="w-4 h-4" />

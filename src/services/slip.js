@@ -19,7 +19,7 @@ const STATE_CODE_MAP = {
   'Yobe': 'YOB', 'Zamfara': 'ZAM'
 };
 
-function getStateCode(stateName) {
+export function getStateCode(stateName) {
   if (!stateName) return '';
   // Try exact match first
   if (STATE_CODE_MAP[stateName]) return STATE_CODE_MAP[stateName];

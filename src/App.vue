@@ -17,7 +17,10 @@ onMounted(async () => {
   <div class="min-h-screen bg-background font-sans">
     <Sidebar v-if="authStore.isAuthenticated" />
     <Topbar v-if="authStore.isAuthenticated" />
-    <main :class="authStore.isAuthenticated ? 'ml-sidebar' : ''" class="min-h-screen transition-all duration-300">
+    <main 
+      :class="authStore.isAuthenticated ? 'ml-sidebar' : ''" 
+      class="min-h-screen transition-all duration-300 pt-16"
+    >
       <router-view />
     </main>
   </div>

@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { getStateCode } from '@/services/slip';
 import * as crypto from 'crypto-js';
 import Modal from '@/components/Modal.vue';
 import {
@@ -21,6 +22,7 @@ import {
   AlertTriangle,
   Shield,
   Info,
+  Trash2,
 } from 'lucide-vue-next';
 
 const authStore = useAuthStore();
@@ -87,6 +89,14 @@ async function loadData() {
     state_code: settingsStore.settings.value.state_code || '',
     office_name: settingsStore.settings.value.office_name || '',
   };
+  
+  // Derive state_code from state_name if empty
+  if (!officeSettings.value.state_code && officeSettings.value.state_name) {
+    officeSettings.value.state_code = getStateCode(officeSettings.value.state_name);
+    // Persist derived code
+    await settingsStore.updateSetting('state_code', officeSettings.value.state_code);
+  }
+
   issuingSettings.value = {
     issuing_authority_name: settingsStore.settings.value.issuing_authority_name || '',
     issuing_authority_title: settingsStore.settings.value.issuing_authority_title || '',
@@ -472,6 +482,82 @@ onMounted(() => {
           <div>
             <label class="label-field">Office Name *</label>
             <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Lagos State Office" />
+          </div>
+
+          <div class="flex justify-end pt-4 border-t border-border">
+            <button type="submit" :disabled="isSaving" class="btn-primary flex items-center gap-2">
+              <Save class="w-4 h-4" />
+              {{ isSaving ? 'Saving...' : 'Save Settings' }}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Issuing Authority Tab -->
+      <div v-if="activeTab === 'issuing'" class="p-6 space-y-6">
+        <h2 class="text-lg font-semibold text-text-primary">Issuing Authority</h2>
+        <p class="text-text-secondary">Configure the issuing authority details printed on acknowledgement slips.</p>
+
+        <form @submit.prevent="saveIssuingSettings" class="space-y-6 max-w-2xl">
+          <div class="card p-6 space-y-6">
+            <h3 class="font-medium text-text-primary flex items-center gap-2">
+              <Settings class="w-5 h-5" />
+              Authority Details
+            </h3>
+
+            <div>
+              <label class="label-field">Name *</label>
+              <input v-model="issuingSettings.issuing_authority_name" type="text" class="input-field" required placeholder="e.g. Dr. John Doe" />
+            </div>
+
+            <div>
+              <label class="label-field">Title *</label>
+              <input v-model="issuingSettings.issuing_authority_title" type="text" class="input-field" required placeholder="e.g. Director, State Office" />
+            </div>
+
+            <div>
+              <label class="label-field">Signature</label>
+              <div class="flex items-center gap-4">
+                <input type="file" @change="handleSignatureUpload" accept="image/png,image/jpeg" class="sr-only" id="signature-upload" ref="signatureInput" />
+                <button
+                  type="button"
+                  @click="$refs.signatureInput?.click()"
+                  :disabled="isSaving"
+                  class="btn-secondary flex items-center gap-2"
+                >
+                  <Upload class="w-4 h-4" />
+                  {{ issuingSettings.signature_image ? 'Change Signature' : 'Upload Signature' }}
+                </button>
+                <button
+                  v-if="issuingSettings.signature_image"
+                  type="button"
+                  @click="removeSignature"
+                  :disabled="isSaving"
+                  class="btn-ghost text-red-600 hover:text-red-700 flex items-center gap-2"
+                >
+                  <Trash2 class="w-4 h-4" />
+                  Remove
+                </button>
+              </div>
+              <p class="text-xs text-text-secondary mt-1">PNG or JPG, max 2MB. Auto-resized to 600px wide.</p>
+
+              <div v-if="issuingSettings.signaturePreview" class="mt-3">
+                <p class="text-xs font-medium text-text-secondary mb-2">Preview:</p>
+                <img :src="issuingSettings.signaturePreview" alt="Signature preview" class="max-h-20 border border-border rounded p-1 bg-white" />
+              </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+              <input
+                type="checkbox"
+                v-model="issuingSettings.print_signature_default"
+                id="print-signature"
+                class="w-4 h-4 rounded border-border text-primary focus:ring-primary"
+              />
+              <label for="print-signature" class="text-sm text-text-primary cursor-pointer">
+                Include saved signature on printed slips by default
+              </label>
+            </div>
           </div>
 
           <div class="flex justify-end pt-4 border-t border-border">
