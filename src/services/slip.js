@@ -11,7 +11,7 @@ export async function generateSlipNumber() {
   const prefixSetting = settings.find(s => s.key === 'slip_prefix');
   const nextNumberSetting = settings.find(s => s.key === 'next_slip_number');
 
-  const prefix = prefixSetting?.value || 'CCB/KOG';
+  const prefix = prefixSetting?.value || 'CCB';
   const nextNumber = parseInt(nextNumberSetting?.value || '1', 10);
   const year = new Date().getFullYear();
   const paddedNumber = nextNumber.toString().padStart(6, '0');
@@ -32,7 +32,7 @@ export async function getSlipSettings() {
     `SELECT value FROM settings WHERE key IN ('slip_prefix', 'next_slip_number')`
   );
 
-  const prefix = settings.find(s => s.key === 'slip_prefix')?.value || 'CCB/KOG';
+  const prefix = settings.find(s => s.key === 'slip_prefix')?.value || 'CCB';
   const nextNumber = parseInt(settings.find(s => s.key === 'next_slip_number')?.value || '1', 10);
 
   return { prefix, nextNumber };

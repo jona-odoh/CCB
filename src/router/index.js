@@ -11,6 +11,12 @@ const router = createRouter({
       meta: { requiresAuth: false },
     },
     {
+      path: '/setup',
+      name: 'Setup',
+      component: () => import('@/views/Setup.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/',
       name: 'Dashboard',
       component: () => import('@/views/Dashboard.vue'),
@@ -70,6 +76,15 @@ router.beforeEach(async (to, from, next) => {
 
   if (authStore.isAuthenticated && to.name === 'Login') {
     return next({ name: 'Dashboard' });
+  }
+
+  // Check if first-time setup is needed (for authenticated users not on setup page)
+  if (authStore.isAuthenticated && to.name !== 'Setup' && to.meta.requiresAuth) {
+    const settingsStore = (await import('@/stores/settings')).useSettingsStore();
+    await settingsStore.loadSettings();
+    if (!settingsStore.stateName) {
+      return next({ name: 'Setup' });
+    }
   }
 
   // Check role permissions

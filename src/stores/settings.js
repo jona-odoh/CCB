@@ -7,9 +7,9 @@ export const useSettingsStore = defineStore('settings', () => {
   const settings = ref({});
   const isLoading = ref(false);
 
-  const stateName = computed(() => settings.value.state_name || 'Kogi State');
-  const officeName = computed(() => settings.value.office_name || 'Code of Conduct Bureau, State Office');
-  const slipPrefix = computed(() => settings.value.slip_prefix || 'CCB/KOG');
+  const stateName = computed(() => settings.value.state_name || '');
+  const officeName = computed(() => settings.value.office_name || 'Code of Conduct Bureau');
+  const slipPrefix = computed(() => settings.value.slip_prefix || 'CCB');
   const nextSlipNumber = computed(() => parseInt(settings.value.next_slip_number || '1', 10));
   const mustChangePassword = computed(() => settings.value.must_change_password === '1');
 

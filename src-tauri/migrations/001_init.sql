@@ -11,9 +11,9 @@ CREATE TABLE IF NOT EXISTS settings (
 
 -- Seed settings
 INSERT OR IGNORE INTO settings (key, value) VALUES
-  ('state_name', 'Kogi State'),
-  ('office_name', 'Code of Conduct Bureau, Kogi State Office'),
-  ('slip_prefix', 'CCB/KOG'),
+  ('state_name', ''),
+  ('office_name', 'Code of Conduct Bureau'),
+  ('slip_prefix', 'CCB'),
   ('next_slip_number', '1'),
   ('must_change_password', '1');
 

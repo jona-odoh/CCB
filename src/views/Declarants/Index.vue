@@ -591,7 +591,7 @@ onMounted(() => {
           </div>
           <div>
             <label class="label-field">Staff ID</label>
-            <input v-model="formData.staff_id" type="text" class="input-field" placeholder="e.g. KOG/2024/001" />
+            <input v-model="formData.staff_id" type="text" class="input-field" placeholder="e.g. CCB/STATE/2024/001" />
           </div>
           <div>
             <label class="label-field">Rank</label>

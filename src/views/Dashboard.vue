@@ -144,7 +144,7 @@ onMounted(async () => {
     <div class="flex items-center justify-between">
       <div>
         <h1 class="text-2xl font-bold text-text-primary">Dashboard</h1>
-        <p class="text-text-secondary mt-1">Overview of CCB Kogi State Office compliance status</p>
+        <p class="text-text-secondary mt-1">Overview of CCB State Office compliance status</p>
       </div>
       <div class="flex items-center gap-2">
         <span class="text-sm text-text-secondary">As of</span>

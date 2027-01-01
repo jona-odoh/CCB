@@ -117,9 +117,11 @@ const formattedDeclarationType = computed(() => props.slipData ? formatDeclarati
           <div class="max-w-md mx-auto">
             <!-- Coat of Arms Placeholder -->
             <div class="flex justify-center mb-4">
-              <div class="w-20 h-20 rounded-full border-2 border-primary flex items-center justify-center bg-gray-50">
-                <span class="text-primary font-bold text-lg">COAT<br><span class="text-xs">OF</span><br>ARMS</span>
-              </div>
+              <img
+                src="/ccb-logo.png"
+                alt="Code of Conduct Bureau Logo"
+                class="h-20 w-20 object-contain"
+              />
             </div>
 
             <!-- Header -->

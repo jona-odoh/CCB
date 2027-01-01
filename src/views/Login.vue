@@ -45,15 +45,17 @@ onMounted(() => {
     <div class="w-full max-w-md">
       <!-- Logo -->
       <div class="flex justify-center mb-8">
-        <div class="w-20 h-20 rounded-xl bg-primary flex items-center justify-center">
-          <Shield class="w-10 h-10 text-white" />
-        </div>
+        <img
+          src="/ccb-logo.png"
+          alt="Code of Conduct Bureau Logo"
+          class="h-28 w-28 object-contain"
+        />
       </div>
 
       <!-- Title -->
       <div class="text-center mb-8">
         <h1 class="text-2xl font-bold text-text-primary mb-2">CODE OF CONDUCT BUREAU</h1>
-        <p class="text-sm text-text-secondary">Kogi State Office Management System</p>
+        <p class="text-sm text-text-secondary">State Office Management System</p>
         <p class="text-xs text-accent mt-1">Version 1.0.0 · Trial License</p>
       </div>
 
@@ -130,17 +132,15 @@ onMounted(() => {
           </button>
         </form>
 
-        <!-- Default Credentials Hint -->
-        <div class="mt-6 p-3 bg-gray-50 rounded-lg text-xs text-text-secondary">
-          <p class="font-medium text-text-primary mb-1">Default Credentials:</p>
-          <p>Username: <code class="bg-white px-1 rounded">admin</code></p>
-          <p>Password: <code class="bg-white px-1 rounded">admin123</code></p>
+        <!-- First Login Hint -->
+        <div class="mt-6 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+          <p>First login: <code class="bg-white px-1 rounded">admin</code> / <code class="bg-white px-1 rounded">admin123</code> — change password in Settings → Security</p>
         </div>
       </div>
 
       <!-- Footer -->
       <p class="text-center text-xs text-text-secondary mt-6">
-        Code of Conduct Bureau — Kogi State Office &copy; {{ new Date().getFullYear() }}
+        Code of Conduct Bureau &copy; {{ new Date().getFullYear() }}
       </p>
     </div>
   </div>

@@ -44,18 +44,22 @@ function logout() {
     <!-- Logo / Header -->
     <div class="flex items-center justify-between h-16 px-4 border-b border-primary-light">
       <div v-if="!isCollapsed" class="flex items-center gap-3">
-        <div class="w-10 h-10 rounded-lg bg-accent flex items-center justify-center">
-          <Shield class="w-6 h-6 text-primary" />
-        </div>
+        <img
+          src="/ccb-logo.png"
+          alt="Code of Conduct Bureau Logo"
+          class="h-14 w-14 rounded-full p-1 bg-white"
+        />
         <div>
           <p class="font-semibold text-sm">CODE OF CONDUCT BUREAU</p>
-          <p class="text-xs text-green-200 truncate">{{ authStore.stateName || 'Kogi State Office' }}</p>
+          <p class="text-xs text-green-200 truncate">{{ authStore.stateName || 'State Office' }}</p>
         </div>
       </div>
       <div v-else class="flex justify-center">
-        <div class="w-10 h-10 rounded-lg bg-accent flex items-center justify-center">
-          <Shield class="w-6 h-6 text-primary" />
-        </div>
+        <img
+          src="/ccb-logo.png"
+          alt="Code of Conduct Bureau Logo"
+          class="h-10 w-10 rounded-full p-1 bg-white"
+        />
       </div>
       <button
         @click="isCollapsed = !isCollapsed"

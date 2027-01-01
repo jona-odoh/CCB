@@ -371,16 +371,16 @@ onMounted(() => {
         <form @submit.prevent="saveOfficeSettings" class="space-y-4 max-w-2xl">
           <div>
             <label class="label-field">State Name *</label>
-            <input v-model="officeSettings.state_name" type="text" class="input-field" required placeholder="e.g. Kogi State" />
+            <input v-model="officeSettings.state_name" type="text" class="input-field" required placeholder="e.g. Lagos State" />
           </div>
           <div>
             <label class="label-field">Office Name *</label>
-            <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Kogi State Office" />
+            <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Lagos State Office" />
           </div>
           <div>
             <label class="label-field">Slip Prefix *</label>
-            <input v-model="officeSettings.slip_prefix" type="text" class="input-field" required placeholder="e.g. CCB/KOG" />
-            <p class="text-xs text-text-secondary mt-1">Format: PREFIX/YEAR/NUMBER (e.g. CCB/KOG/2027/000001)</p>
+            <input v-model="officeSettings.slip_prefix" type="text" class="input-field" required placeholder="e.g. CCB/LAG" />
+            <p class="text-xs text-text-secondary mt-1">Format: PREFIX/YEAR/NUMBER (e.g. CCB/LAG/2027/000001)</p>
           </div>
 
           <div class="flex justify-end pt-4 border-t border-border">
@@ -589,7 +589,7 @@ onMounted(() => {
           <div class="space-y-4 text-sm">
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Application</span>
-              <span class="font-medium">CCB Kogi State Office</span>
+              <span class="font-medium">CCB State Office</span>
             </div>
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Version</span>
