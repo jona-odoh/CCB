@@ -8,6 +8,7 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref(null);
   const isLoading = ref(false);
   const error = ref(null);
+  let initPromise = null;
 
   const isAuthenticated = computed(() => !!user.value);
   const userRole = computed(() => user.value?.role || '');
@@ -22,31 +23,37 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function initAuth() {
-    const stored = localStorage.getItem('ccb_auth_user');
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        // Verify user still exists and is active
-        const dbUser = await db.selectOne(
-          `SELECT id, full_name, username, role, phone, is_active FROM users WHERE id = ? AND is_active = 1`,
-          [parsed.id]
-        );
-        if (dbUser) {
-          user.value = {
-            id: dbUser.id,
-            full_name: dbUser.full_name,
-            username: dbUser.username,
-            role: dbUser.role,
-            phone: dbUser.phone,
-          };
-        } else {
+    if (initPromise) return initPromise;
+
+    initPromise = (async () => {
+      const stored = localStorage.getItem('ccb_auth_user');
+      if (stored) {
+        try {
+          const parsed = JSON.parse(stored);
+          // Verify user still exists and is active
+          const dbUser = await db.selectOne(
+            `SELECT id, full_name, username, role, phone, is_active FROM users WHERE id = ? AND is_active = 1`,
+            [parsed.id]
+          );
+          if (dbUser) {
+            user.value = {
+              id: dbUser.id,
+              full_name: dbUser.full_name,
+              username: dbUser.username,
+              role: dbUser.role,
+              phone: dbUser.phone,
+            };
+          } else {
+            logout();
+          }
+        } catch (err) {
+          console.error('initAuth error:', err);
           logout();
         }
-      } catch (err) {
-        console.error('initAuth error:', err);
-        logout();
       }
-    }
+    })();
+
+    return initPromise;
   }
 
   async function login(username, password) {
@@ -106,6 +113,7 @@ export const useAuthStore = defineStore('auth', () => {
   function logout() {
     user.value = null;
     localStorage.removeItem('ccb_auth_user');
+    initPromise = null;
   }
 
   async function changePassword(currentPassword, newPassword) {

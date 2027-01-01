@@ -1,26 +1,26 @@
 <script setup>
-import { onMounted } from "vue";
-import { useRouter } from "vue-router";
-import { useAuthStore } from "@/stores/auth";
-import Sidebar from "@/components/Sidebar.vue";
-import Topbar from "@/components/Topbar.vue";
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import { useAuthStore } from '@/stores/auth';
+import Sidebar from '@/components/Sidebar.vue';
+import Topbar from '@/components/Topbar.vue';
 
-const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 
-onMounted(async () => {
-  await authStore.initAuth();
-});
+const isAppLayout = computed(() => route.meta.layout !== 'blank');
+const mainClass = computed(() => [
+  'min-h-screen transition-all duration-300',
+  isAppLayout.value ? 'pt-16' : '',
+  isAppLayout.value && authStore.isAuthenticated ? 'ml-sidebar' : '',
+].filter(Boolean).join(' '));
 </script>
 
 <template>
   <div class="min-h-screen bg-background font-sans">
-    <Sidebar v-if="authStore.isAuthenticated" />
-    <Topbar v-if="authStore.isAuthenticated" />
-    <main 
-      :class="authStore.isAuthenticated ? 'ml-sidebar' : ''" 
-      class="min-h-screen transition-all duration-300 pt-16"
-    >
+    <Sidebar v-if="isAppLayout && authStore.isAuthenticated" />
+    <Topbar v-if="isAppLayout && authStore.isAuthenticated" />
+    <main :class="mainClass">
       <router-view />
     </main>
   </div>

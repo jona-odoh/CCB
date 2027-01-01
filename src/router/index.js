@@ -8,13 +8,13 @@ const router = createRouter({
       path: '/login',
       name: 'Login',
       component: () => import('@/views/Login.vue'),
-      meta: { requiresAuth: false },
+      meta: { requiresAuth: false, layout: 'blank' },
     },
     {
       path: '/setup',
       name: 'Setup',
       component: () => import('@/views/Setup.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, layout: 'blank' },
     },
     {
       path: '/',
@@ -69,6 +69,9 @@ const router = createRouter({
 
 router.beforeEach(async (to, from, next) => {
   const authStore = useAuthStore();
+
+  // Always await auth initialization first (cached promise, runs once)
+  await authStore.initAuth();
 
   if (!authStore.isAuthenticated && to.meta.requiresAuth) {
     return next({ name: 'Login' });
