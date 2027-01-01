@@ -2,45 +2,35 @@
 import { ref, onMounted, computed } from 'vue';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
-import { db } from '@/services/db';
+import { useLicenseStore } from '@/stores/license';
 import { audit } from '@/services/audit';
-import { getLicenseState, getMachineId, activateLicense, importLicenseFromFile } from '@/services/license';
-import { Copy, Shield, Key, AlertCircle, CheckCircle, Loader2 } from 'lucide-vue-next';
+import { activateLicense, importLicenseFromFile } from '@/services/license';
+import { toast } from '@/composables/useToast';
+import { Copy, Shield, Key, AlertCircle, CheckCircle, Loader2, Upload } from 'lucide-vue-next';
 
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+const licenseStore = useLicenseStore();
+const canActivate = computed(() => authStore.isDirector);
 
-const licenseState = ref(null);
-const isLoading = ref(false);
+const licenseState = computed(() => licenseStore.state);
+const machineId = computed(() => licenseStore.machineId);
+const isLoading = computed(() => licenseStore.isLoading);
 const activationKey = ref('');
 const isActivating = ref(false);
 const activationError = ref('');
 const activationSuccess = ref('');
-const showImportDialog = ref(false);
-const importedFile = ref(null);
-const machineId = ref('');
+const licenseFileInput = ref(null);
 
 async function loadLicenseState() {
-  isLoading.value = true;
-  try {
-    licenseState.value = await getLicenseState();
-    machineId.value = await getMachineId();
-  } catch (error) {
-    console.error('Failed to load license state:', error);
-    licenseState.value = {
-      type: 'error',
-      label: 'Error loading license',
-      daysRemaining: 0,
-      showBanner: true,
-      bannerMessage: 'Could not verify license status',
-      readOnly: true,
-    };
-  } finally {
-    isLoading.value = false;
-  }
+  await licenseStore.refresh();
 }
 
 async function handleActivate() {
+  if (!canActivate.value) {
+    activationError.value = 'Only the Director can activate or renew the license.';
+    return;
+  }
   if (!activationKey.value.trim()) {
     activationError.value = 'Please enter an activation key';
     return;
@@ -53,25 +43,30 @@ async function handleActivate() {
   try {
     const result = await activateLicense(activationKey.value.trim());
     if (result.success) {
+      await audit.update('license', 'single', { state: result.payload?.state, expiry: result.payload?.expiry });
       activationSuccess.value = 'License activated successfully!';
+      toast.success('License activated successfully!');
       activationKey.value = '';
-      await loadLicenseState();
+      await licenseStore.refresh();
       await settingsStore.loadSettings();
-      // Notify user
       setTimeout(() => { activationSuccess.value = ''; }, 5000);
     } else {
       activationError.value = result.error || 'Activation failed';
+      toast.error(activationError.value);
     }
   } catch (error) {
     activationError.value = String(error?.message || error);
+    toast.error(activationError.value);
   } finally {
     isActivating.value = false;
   }
 }
 
-async function handleImport() {
-  if (!importedFile.value) {
-    activationError.value = 'Please select a license file';
+async function handleFileImport(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  if (!canActivate.value) {
+    activationError.value = 'Only the Director can activate or renew the license.';
     return;
   }
   
@@ -80,27 +75,34 @@ async function handleImport() {
   isActivating.value = true;
   
   try {
-    const result = await importLicenseFromFile(importedFile.value);
+    const result = await importLicenseFromFile(file);
     if (result.success) {
+      await audit.update('license', 'single', { state: result.payload?.state, expiry: result.payload?.expiry, source: 'file' });
       activationSuccess.value = 'License imported and activated successfully!';
-      importedFile.value = null;
-      showImportDialog.value = false;
-      await loadLicenseState();
+      toast.success('License imported and activated successfully!');
+      await licenseStore.refresh();
       await settingsStore.loadSettings();
       setTimeout(() => { activationSuccess.value = ''; }, 5000);
     } else {
       activationError.value = result.error || 'Import failed';
+      toast.error(activationError.value);
     }
   } catch (error) {
     activationError.value = String(error?.message || error);
+    toast.error(activationError.value);
   } finally {
     isActivating.value = false;
+    if (licenseFileInput.value) licenseFileInput.value.value = '';
   }
 }
 
-function copyMachineId() {
-  navigator.clipboard.writeText(machineId.value);
-  alert('Machine ID copied to clipboard');
+async function copyMachineId() {
+  try {
+    await navigator.clipboard.writeText(machineId.value);
+    toast.success('Machine ID copied to clipboard');
+  } catch (err) {
+    toast.error('Failed to copy Machine ID: ' + String(err?.message || err));
+  }
 }
 
 function formatDate(dateStr) {
@@ -202,15 +204,20 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Activation Form -->
+      <!-- Activation Form (Director only) -->
       <div class="border-t border-border pt-6">
         <h3 class="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
           <Key class="w-5 h-5" />
           Activate / Renew License
         </h3>
-        
+
+        <div v-if="!canActivate" class="p-4 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+          Only the <strong>Director</strong> role can activate or renew the office license. Share the Machine ID above with the Director.
+        </div>
+
+        <template v-else>
         <p class="text-sm text-text-secondary mb-4">
-          Enter the license key provided by CCB Headquarters, or import a license file.
+          Enter the license key provided by CCB Headquarters, or import a license file (.txt / .lic).
         </p>
 
         <!-- Success Message -->
@@ -239,6 +246,14 @@ onMounted(() => {
             <p class="text-xs text-text-secondary mt-1">Key format: base64url(payload).base64url(signature)</p>
           </div>
 
+          <input
+            ref="licenseFileInput"
+            type="file"
+            accept=".txt,.lic,.key"
+            class="hidden"
+            @change="handleFileImport"
+          />
+
           <div class="flex flex-col sm:flex-row gap-3">
             <button
               @click="handleActivate"
@@ -251,15 +266,17 @@ onMounted(() => {
             </button>
 
             <button
-              @click="showImportDialog = true"
+              type="button"
+              @click="licenseFileInput?.click()"
               :disabled="isActivating"
               class="btn-secondary flex items-center justify-center gap-2"
             >
-              <Key class="w-4 h-4" />
+              <Upload class="w-4 h-4" />
               Import from File
             </button>
           </div>
         </div>
+        </template>
       </div>
     </div>
 

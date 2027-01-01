@@ -2,8 +2,10 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { toast } from '@/composables/useToast';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import router from '@/router';
@@ -24,7 +26,8 @@ import {
 
 const route = useRoute();
 const authStore = useAuthStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
 
 const orgId = route.params.id;
 const isLoading = ref(false);
@@ -118,10 +121,11 @@ async function handleSubmit() {
     await audit.update('organization', organization.value.id, formData.value);
 
     showEditModal.value = false;
+    toast.success('Organization updated successfully');
     await loadOrganization();
   } catch (error) {
     console.error('Failed to update organization:', error);
-    alert('Failed to update organization.');
+    toast.error('Failed to update organization: ' + String(error?.message || error));
   }
 }
 

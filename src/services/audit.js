@@ -4,7 +4,7 @@ import { useAuthStore } from '@/stores/auth';
 
 export async function logAudit(entry) {
   try {
-    const authStore = useAuthStore.getState?.() || { user: null };
+    const authStore = useAuthStore();
     const userId = authStore.user?.id || null;
     const userName = authStore.user?.full_name || 'System';
 

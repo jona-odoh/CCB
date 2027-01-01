@@ -1,9 +1,11 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { ref, onMounted, computed, watch } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { toast } from '@/composables/useToast';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -27,11 +29,14 @@ import {
 import { useSettingsStore } from '@/stores/settings';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
 
 const isLoading = ref(false);
+const duplicateWarning = ref('');
 const searchQuery = ref('');
 const orgFilter = ref('');
 const statusFilter = ref('');
@@ -70,6 +75,7 @@ const formData = ref({
 const importFile = ref(null);
 const importPreview = ref([]);
 const importTargetOrg = ref('');
+const skipDuplicates = ref(true);
 const importResults = ref({ success: 0, skipped: 0, errors: [] });
 const showImportResults = ref(false);
 
@@ -97,7 +103,7 @@ async function loadData() {
   try {
     // Load organizations for filter and form
     const orgs = await db.select(
-      `SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name`
+      `SELECT id, name, category, lga FROM organizations WHERE deleted_at IS NULL ORDER BY name`
     );
     organizations.value = orgs;
 
@@ -207,7 +213,41 @@ function resetForm() {
     lga: '',
   };
   editingDeclarant.value = null;
+  duplicateWarning.value = '';
 }
+
+watch(
+  () => [formData.value.staff_id, formData.value.full_name, formData.value.organization_id],
+  async ([staffId, fullName, orgId]) => {
+    duplicateWarning.value = '';
+    if (!showAddModal.value && !showEditModal.value) return;
+    if (!orgId) return;
+    try {
+      const excludeId = editingDeclarant.value?.id || '';
+      if (staffId && staffId.trim()) {
+        const dupStaff = await db.selectOne(
+          `SELECT id, full_name FROM declarants WHERE staff_id = ? AND organization_id = ? AND id != ? AND deleted_at IS NULL`,
+          [staffId.trim(), orgId, excludeId]
+        );
+        if (dupStaff) {
+          duplicateWarning.value = `Warning: A declarant with Staff ID "${staffId.trim()}" (${dupStaff.full_name}) already exists in this organization.`;
+          return;
+        }
+      }
+      if (fullName && fullName.trim()) {
+        const dupName = await db.selectOne(
+          `SELECT id, staff_id FROM declarants WHERE LOWER(full_name) = LOWER(?) AND organization_id = ? AND id != ? AND deleted_at IS NULL`,
+          [fullName.trim(), orgId, excludeId]
+        );
+        if (dupName) {
+          duplicateWarning.value = `Warning: A declarant named "${fullName.trim()}" already exists in this organization${dupName.staff_id ? ' (Staff ID: ' + dupName.staff_id + ')' : ''}.`;
+        }
+      }
+    } catch {
+      // non-blocking check
+    }
+  }
+);
 
 async function handleSubmit() {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -215,7 +255,7 @@ async function handleSubmit() {
 
   // Validate required fields
   if (!formData.value.organization_id || !formData.value.full_name) {
-    alert('Organization and Full Name are required');
+    toast.warning('Organization and Full Name are required');
     return;
   }
 
@@ -280,14 +320,15 @@ async function handleSubmit() {
 
     showAddModal.value = false;
     showEditModal.value = false;
+    toast.success(isEdit ? 'Declarant updated successfully' : 'Declarant added successfully');
     resetForm();
     await loadData();
   } catch (error) {
     console.error('Failed to save declarant:', error);
     if (error.message?.includes('UNIQUE constraint failed')) {
-      alert('A declarant with this Staff ID already exists in this organization.');
+      toast.error('A declarant with this Staff ID already exists in this organization.');
     } else {
-      alert('Failed to save declarant. Please try again.');
+      toast.error('Failed to save declarant: ' + String(error?.message || error));
     }
   }
 }
@@ -309,10 +350,11 @@ async function handleDelete() {
     await audit.delete('declarant', declarantToDelete.value);
     showDeleteConfirm.value = false;
     declarantToDelete.value = null;
+    toast.success('Declarant deleted');
     await loadData();
   } catch (error) {
     console.error('Failed to delete declarant:', error);
-    alert('Failed to delete declarant.');
+    toast.error('Failed to delete declarant: ' + String(error?.message || error));
   }
 }
 
@@ -350,7 +392,7 @@ async function previewImport() {
     }));
   } catch (error) {
     console.error('Import preview failed:', error);
-    alert('Failed to read Excel file. Please check the format.');
+    toast.error('Failed to read Excel file: ' + String(error?.message || error));
   }
 }
 
@@ -368,31 +410,46 @@ async function executeImport() {
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const cycleYear = new Date().getFullYear();
+    const targetOrg = organizations.value.find(o => o.id === importTargetOrg.value);
 
-    for (const row of json) {
-      const fullName = row['Full Name'] || row['full_name'] || '';
-      const staffId = row['Staff ID'] || row['staff_id'] || '';
-      const rank = row['Rank'] || row['rank'] || '';
-      const gradeLevel = row['Grade Level'] || row['grade_level'] || '';
-      const department = row['Department'] || row['department'] || '';
-      const phone = row['Phone'] || row['phone'] || '';
-      const email = row['Email'] || row['email'] || '';
+    for (let i = 0; i < json.length; i++) {
+      const rowNum = i + 2;
+      const row = json[i];
+      const fullName = String(row['Full Name'] || row['full_name'] || '').trim();
+      const staffId = String(row['Staff ID'] || row['staff_id'] || '').trim();
+      const rank = String(row['Rank'] || row['rank'] || '').trim();
+      const gradeLevel = String(row['Grade Level'] || row['grade_level'] || '').trim();
+      const department = String(row['Department'] || row['department'] || '').trim();
+      const phone = String(row['Phone'] || row['phone'] || '').trim();
+      const email = String(row['Email'] || row['email'] || '').trim();
 
       if (!fullName) {
-        importResults.value.errors.push(`Row missing Full Name`);
+        importResults.value.errors.push(`Row ${rowNum}: Missing Full Name`);
         continue;
       }
 
-      // Check for duplicate staff_id in organization
-      if (staffId) {
-        const existing = await db.selectOne(
-          `SELECT id FROM declarants WHERE organization_id = ? AND staff_id = ? AND deleted_at IS NULL`,
-          [importTargetOrg.value, staffId]
-        );
-        if (existing) {
-          importResults.value.skipped++;
-          importResults.value.errors.push(`Duplicate Staff ID: ${staffId} (${fullName})`);
-          continue;
+      // Check for duplicate staff_id or name in organization
+      if (skipDuplicates.value) {
+        if (staffId) {
+          const existing = await db.selectOne(
+            `SELECT id FROM declarants WHERE organization_id = ? AND staff_id = ? AND deleted_at IS NULL`,
+            [importTargetOrg.value, staffId]
+          );
+          if (existing) {
+            importResults.value.skipped++;
+            importResults.value.errors.push(`Row ${rowNum}: Duplicate Staff ID "${staffId}" (${fullName})`);
+            continue;
+          }
+        } else {
+          const existingName = await db.selectOne(
+            `SELECT id FROM declarants WHERE organization_id = ? AND LOWER(full_name) = LOWER(?) AND deleted_at IS NULL`,
+            [importTargetOrg.value, fullName]
+          );
+          if (existingName) {
+            importResults.value.skipped++;
+            importResults.value.errors.push(`Row ${rowNum}: Duplicate Name "${fullName}" in organization`);
+            continue;
+          }
         }
       }
 
@@ -400,8 +457,8 @@ async function executeImport() {
       await db.execute(
         `INSERT INTO declarants (
           id, organization_id, full_name, staff_id, rank, grade_level,
-          department, phone, email, declaration_cycle_year, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?)`,
+          department, phone, email, declaration_cycle_year, status, notes, category, lga, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?)`,
         [
           id,
           importTargetOrg.value,
@@ -414,6 +471,8 @@ async function executeImport() {
           email,
           cycleYear,
           `Imported via Excel on ${now}`,
+          targetOrg?.category || null,
+          targetOrg?.lga || null,
           now,
           now,
         ]
@@ -426,6 +485,7 @@ async function executeImport() {
       skipped: importResults.value.skipped,
     });
 
+    toast.success(`Imported ${importResults.value.success} declarants (${importResults.value.skipped} skipped)`);
     showImportResults.value = true;
     importFile.value = null;
     importPreview.value = [];
@@ -433,7 +493,7 @@ async function executeImport() {
     await loadData();
   } catch (error) {
     console.error('Import failed:', error);
-    alert('Import failed. Please try again.');
+    toast.error('Import failed: ' + String(error?.message || error));
   }
 }
 
@@ -448,7 +508,7 @@ function downloadTemplate() {
 function exportDefaulters() {
   const defaulters = declarants.value.filter(d => d.status === 'not_submitted');
   if (defaulters.length === 0) {
-    alert('No defaulters to export');
+    toast.warning('No defaulters to export');
     return;
   }
 
@@ -473,7 +533,7 @@ function exportDefaulters() {
 
 function exportAllDeclarants() {
   if (declarants.value.length === 0) {
-    alert('No declarants to export');
+    toast.warning('No declarants to export');
     return;
   }
 
@@ -522,6 +582,8 @@ function formatDate(dateStr) {
 }
 
 onMounted(() => {
+  if (route.query.search) searchQuery.value = String(route.query.search);
+  if (route.query.status) statusFilter.value = String(route.query.status);
   loadData();
 });
 </script>
@@ -664,6 +726,10 @@ onMounted(() => {
     <!-- Add/Edit Modal -->
     <Modal v-model="showAddModal" title="Add Declarant" size="lg">
       <form @submit.prevent="handleSubmit" id="declarant-add-form" class="space-y-4">
+        <div v-if="duplicateWarning" class="p-3 bg-amber-50 border border-amber-300 rounded-lg text-amber-800 text-sm flex items-center gap-2">
+          <AlertTriangle class="w-4 h-4 flex-shrink-0" />
+          <span>{{ duplicateWarning }}</span>
+        </div>
         <div>
           <label class="label-field">Organization *</label>
           <select v-model="formData.organization_id" class="input-field" required @change="updateCategoryFromOrg">
@@ -846,6 +912,11 @@ onMounted(() => {
               required
             />
           </div>
+
+          <label class="flex items-center gap-2 text-sm text-text-primary mt-3 cursor-pointer">
+            <input type="checkbox" v-model="skipDuplicates" class="w-4 h-4 rounded border-border text-primary" />
+            Skip duplicates (matching Staff ID or Full Name in target organization)
+          </label>
 
           <div v-if="importPreview.length > 0" class="mt-4">
             <p class="text-sm font-medium text-text-primary mb-2">Preview (first 20 rows):</p>

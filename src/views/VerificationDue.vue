@@ -2,7 +2,9 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
+import { toast } from '@/composables/useToast';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -26,7 +28,8 @@ import {
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isVerification);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isVerification) && !licenseStore.isReadOnly);
 
 const isLoading = ref(false);
 const searchQuery = ref('');
@@ -265,13 +268,13 @@ async function handleVerify() {
     await loadData();
   } catch (error) {
     console.error('Failed to verify declarant:', error);
-    alert('Failed to verify declarant: ' + (error.message || error));
+    toast.error('Failed to verify declarant: ' + String(error?.message || error));
   }
 }
 
 function exportVerificationDue() {
   if (dueForVerification.value.length === 0) {
-    alert('No records to export');
+    toast.warning('No records to export');
     return;
   }
 
@@ -304,13 +307,13 @@ function exportVerificationDue() {
 
 function printVerificationDue() {
   if (dueForVerification.value.length === 0) {
-    alert('No records to print');
+    toast.warning('No records to print');
     return;
   }
 
   const printWindow = window.open('', '_blank', 'width=1200,height=800');
   if (!printWindow) {
-    alert('Please allow popups to print');
+    toast.error('Please allow popups to print');
     return;
   }
 

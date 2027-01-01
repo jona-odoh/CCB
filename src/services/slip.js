@@ -1,7 +1,6 @@
 // Slip generation service - Exact FORM CCB 1 format
 // Reference: FPO/NAS/NYSC/26/000039 = CATEGORY/STATE_CODE(3)/MDA_OR_LGA_CODE/YEAR2/6-digit
 import { db } from './db';
-import QRCode from 'qrcode';
 
 const CATEGORIES = ['LGPO', 'SPO', 'FPO'];
 
@@ -11,7 +10,7 @@ const STATE_CODE_MAP = {
   'Bauchi': 'BAU', 'Bayelsa': 'BAY', 'Benue': 'BEN', 'Borno': 'BOR',
   'Cross River': 'CRS', 'Delta': 'DEL', 'Ebonyi': 'EBO', 'Edo': 'EDO',
   'Ekiti': 'EKI', 'Enugu': 'ENU', 'FCT': 'FCT', 'FCT Abuja': 'FCT',
-  'Gombe': 'GOM', 'Imo': 'IM', 'Jigawa': 'JIG', 'Kaduna': 'KAD',
+  'Gombe': 'GOM', 'Imo': 'IMO', 'Jigawa': 'JIG', 'Kaduna': 'KAD',
   'Kano': 'KAN', 'Katsina': 'KAT', 'Kebbi': 'KEB', 'Kogi': 'KOG',
   'Kwara': 'KWA', 'Lagos': 'LAG', 'Nasarawa': 'NAS', 'Niger': 'NIG',
   'Ogun': 'OGU', 'Ondo': 'OND', 'Osun': 'OSU', 'Oyo': 'OYO',
@@ -167,18 +166,6 @@ export async function previewReference(category, orgCode, lga = null) {
   return `${category}/${stateCode}/${effectiveOrgCode}/${year2}/${nextNum.toString().padStart(6, '0')}`;
 }
 
-// Legacy functions kept for compatibility (not used for new references)
-export async function getSlipSettings() {
-  const settings = await db.select(
-    `SELECT value FROM settings WHERE key IN ('slip_prefix', 'next_slip_number')`
-  );
-
-  const prefix = settings.find(s => s.key === 'slip_prefix')?.value || 'CCB';
-  const nextNumber = parseInt(settings.find(s => s.key === 'next_slip_number')?.value || '1', 10);
-
-  return { prefix, nextNumber };
-}
-
 export async function getOfficeName() {
   const result = await db.selectOne(
     `SELECT value FROM settings WHERE key = 'office_name'`
@@ -212,18 +199,6 @@ export async function getPrintSignatureDefault() {
     `SELECT value FROM settings WHERE key = 'print_signature_default'`
   );
   return result?.value === '1';
-}
-
-export async function generateQRCode(referenceNo, declarantName, dateSubmitted) {
-  const qrContent = `CCB|${referenceNo}|${declarantName}|${dateSubmitted}`;
-  return QRCode.toDataURL(qrContent, {
-    width: 128,
-    margin: 1,
-    color: {
-      dark: '#14532D',
-      light: '#FFFFFF',
-    },
-  });
 }
 
 export function formatDeclarationType(type) {

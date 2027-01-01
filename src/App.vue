@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import Sidebar from '@/components/Sidebar.vue';
 import Topbar from '@/components/Topbar.vue';
+import ToastContainer from '@/components/ToastContainer.vue';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -23,6 +24,7 @@ const mainClass = computed(() => [
     <main :class="mainClass">
       <router-view />
     </main>
+    <ToastContainer />
   </div>
 </template>
 

@@ -12,6 +12,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => !!user.value);
   const userRole = computed(() => user.value?.role || '');
+  const mustChangePassword = computed(() => Number(user.value?.must_change_password) === 1);
   const isDirector = computed(() => user.value?.role === 'director');
   const isAdmin = computed(() => ['director', 'admin'].includes(user.value?.role || ''));
   const isRegistry = computed(() => ['director', 'admin', 'registry'].includes(user.value?.role || ''));
@@ -32,7 +33,7 @@ export const useAuthStore = defineStore('auth', () => {
           const parsed = JSON.parse(stored);
           // Verify user still exists and is active
           const dbUser = await db.selectOne(
-            `SELECT id, full_name, username, role, phone, is_active FROM users WHERE id = ? AND is_active = 1`,
+            `SELECT id, full_name, username, role, phone, is_active, COALESCE(must_change_password, 0) as must_change_password FROM users WHERE id = ? AND is_active = 1`,
             [parsed.id]
           );
           if (dbUser) {
@@ -42,7 +43,9 @@ export const useAuthStore = defineStore('auth', () => {
               username: dbUser.username,
               role: dbUser.role,
               phone: dbUser.phone,
+              must_change_password: dbUser.must_change_password,
             };
+            localStorage.setItem('ccb_auth_user', JSON.stringify(user.value));
           } else {
             logout();
           }
@@ -63,7 +66,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const hashed = hashPassword(password);
       const dbUser = await db.selectOne(
-        `SELECT id, full_name, username, role, phone, is_active FROM users WHERE username = ? AND password_hash = ?`,
+        `SELECT id, full_name, username, role, phone, is_active, COALESCE(must_change_password, 0) as must_change_password FROM users WHERE username = ? AND password_hash = ?`,
         [username, hashed]
       );
 
@@ -89,6 +92,7 @@ export const useAuthStore = defineStore('auth', () => {
         username: dbUser.username,
         role: dbUser.role,
         phone: dbUser.phone,
+        must_change_password: dbUser.must_change_password,
       };
 
       localStorage.setItem('ccb_auth_user', JSON.stringify(user.value));
@@ -141,24 +145,19 @@ export const useAuthStore = defineStore('auth', () => {
       []
     );
 
+    user.value = { ...user.value, must_change_password: 0 };
+    localStorage.setItem('ccb_auth_user', JSON.stringify(user.value));
+
     return { success: true };
   }
 
   async function resetUserPassword(userId, newPassword) {
     const hashed = hashPassword(newPassword);
     const result = await db.execute(
-      `UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?`,
+      `UPDATE users SET password_hash = ?, must_change_password = 1, updated_at = ? WHERE id = ?`,
       [hashed, db.nowISO(), userId]
     );
     return { success: result.rows_affected > 0 };
-  }
-
-  function getMustChangePassword() {
-    return localStorage.getItem('ccb_must_change_password') === '1';
-  }
-
-  function setMustChangePassword(value) {
-    localStorage.setItem('ccb_must_change_password', value ? '1' : '0');
   }
 
   return {
@@ -167,6 +166,7 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     isAuthenticated,
     userRole,
+    mustChangePassword,
     isDirector,
     isAdmin,
     isRegistry,
@@ -177,8 +177,6 @@ export const useAuthStore = defineStore('auth', () => {
     logout,
     changePassword,
     resetUserPassword,
-    getMustChangePassword,
-    setMustChangePassword,
   };
 }, {
   persist: true,

@@ -8,6 +8,7 @@ import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import SlipPreview from '@/components/SlipPreview.vue';
 import * as slipService from '@/services/slip';
+import { toast } from '@/composables/useToast';
 import {
   FileText,
   Search,
@@ -86,14 +87,16 @@ async function loadDeclarations() {
   }
 }
 
-async function handleReprint(slipNumber) {
-  reprintSlipNumber.value = slipNumber;
+async function handleReprint(refNo) {
+  reprintSlipNumber.value = refNo;
 
   try {
-    // Find the declaration
-    const declaration = declarations.value.find(d => d.slip_number === slipNumber);
+    // Find the declaration by reference_no or slip_number
+    const declaration = declarations.value.find(
+      d => d.reference_no === refNo || d.slip_number === refNo
+    );
     if (!declaration) {
-      alert('Declaration not found');
+      toast.error('Declaration not found');
       return;
     }
 
@@ -103,7 +106,7 @@ async function handleReprint(slipNumber) {
     showSlipPreview.value = true;
   } catch (error) {
     console.error('Failed to prepare slip for reprint:', error);
-    alert('Failed to load slip for reprint');
+    toast.error('Failed to load slip for reprint: ' + String(error?.message || error));
   }
 }
 
@@ -119,22 +122,21 @@ async function buildSlipData(declaration) {
   const printSignatureDefault = await slipService.getPrintSignatureDefault();
 
   return {
-    reference_no: declaration.reference_no,
-    slipNumber: declaration.slip_number,
-    dateReceived: declaration.date_submitted,
-    received_date: declaration.received_date,
-    declarantName: declarant?.full_name || declaration.declarant_name,
-    staffId: declarant?.staff_id || '',
+    reference_no: declaration.reference_no || declaration.slip_number,
+    date_submitted: declaration.date_submitted,
+    received_date: declaration.received_date || declaration.date_submitted,
+    declarant_name: declarant?.full_name || declaration.declarant_name,
+    staff_id: declarant?.staff_id || '',
     rank: declarant?.rank || '',
-    gradeLevel: declarant?.grade_level || '',
+    grade_level: declarant?.grade_level || '',
     organization: declaration.organization_name,
     department: declarant?.department || '',
-    declarationType: declaration.declaration_type,
-    formSerialNumber: declaration.form_serial_number || '',
-    nextDueDate: declaration.next_due_date,
+    declaration_type: declaration.declaration_type,
+    form_serial_number: declaration.form_serial_number || '',
+    next_due_date: declaration.next_due_date,
     copies: declaration.copies || 1,
-    receivedBy: declaration.received_by_name,
-    officeName,
+    received_by_name: declaration.received_by_name,
+    office_name: officeName,
     issuing_authority_name: issuingAuthorityName,
     issuing_authority_title: issuingAuthorityTitle,
     signature_image: signatureImage,
@@ -244,7 +246,7 @@ onMounted(async () => {
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button
-              @click="handleReprint(row.slip_number)"
+              @click="handleReprint(row.reference_no || row.slip_number)"
               class="btn-ghost p-1.5 text-primary hover:bg-green-50"
               title="Print/Reprint Slip"
             >
@@ -266,7 +268,7 @@ onMounted(async () => {
     <SlipPreview
       v-model="showSlipPreview"
       :slip-data="slipPreviewData"
-      @printed="audit.printSlip(slipPreviewData?.reference_no || '', slipPreviewData?.reference_no || '', slipPreviewData?.declarantName || '')"
+      @printed="audit.printSlip(slipPreviewData?.reference_no || '', slipPreviewData?.reference_no || '', slipPreviewData?.declarant_name || '')"
     />
   </div>
 </template>

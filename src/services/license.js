@@ -7,10 +7,10 @@
 import { db } from './db';
 import { useSettingsStore } from '@/stores/settings';
 
-// Ed25519 public key embedded in the app (base64 raw 32 bytes)
-// VENDOR: REPLACE THIS WITH YOUR GENERATED PUBLIC KEY FROM tools/keygen/
-// This is a placeholder - generate with: node tools/keygen/keygen.js generate-keypair
-const EMBEDDED_PUBLIC_KEY_B64 = 'MCowBQYDK2VuAyEAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx=';
+// Ed25519 public key embedded in the app (raw 32 bytes, base64)
+// Generated via: node tools/keygen/keygen.js generate-keypair
+// Vendor keeps private_key.pem strictly offline; replace this with your production public key before release.
+const EMBEDDED_PUBLIC_KEY_B64 = 'EV7Q7HJwVqg0fVWL0zo9OMyySb8AljlxDP3j5E49VxI=';
 
 const TRIAL_DAYS = 30;
 const GRACE_DAYS = 14;
@@ -131,11 +131,11 @@ export async function getLicenseStatus() {
     const now = new Date();
     const daysRemaining = Math.ceil((expiryDate - now) / 86400000);
 
-    // Verify signature
+    // Always verify against the embedded public key (never trust DB public_key column)
     const isValid = await verifyLicenseSignature(
       license.payload,
       license.signature,
-      license.public_key || EMBEDDED_PUBLIC_KEY_B64
+      EMBEDDED_PUBLIC_KEY_B64
     );
 
     // Check machine ID binding if present

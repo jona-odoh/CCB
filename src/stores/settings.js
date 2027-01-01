@@ -10,8 +10,6 @@ export const useSettingsStore = defineStore('settings', () => {
   const stateName = computed(() => settings.value.state_name || '');
   const officeName = computed(() => settings.value.office_name || 'Code of Conduct Bureau');
   const stateCode = computed(() => settings.value.state_code || '');
-  const slipPrefix = computed(() => settings.value.slip_prefix || 'CCB');
-  const nextSlipNumber = computed(() => parseInt(settings.value.next_slip_number || '1', 10));
   const mustChangePassword = computed(() => settings.value.must_change_password === '1');
 
   async function loadSettings() {
@@ -65,8 +63,6 @@ export const useSettingsStore = defineStore('settings', () => {
     stateName,
     officeName,
     stateCode,
-    slipPrefix,
-    nextSlipNumber,
     mustChangePassword,
     loadSettings,
     updateSetting,

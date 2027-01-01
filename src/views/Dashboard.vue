@@ -4,6 +4,8 @@ import { useRouter } from 'vue-router';
 import { db } from '@/services/db';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
+import { useLicenseStore } from '@/stores/license';
+import { toast } from '@/composables/useToast';
 import DataTable from '@/components/DataTable.vue';
 import {
   Building2,
@@ -21,11 +23,41 @@ import {
   Calendar,
   MapPin,
   ClipboardList,
+  Download,
+  Shield,
+  X,
 } from 'lucide-vue-next';
 
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+const licenseStore = useLicenseStore();
+
+const backupReminderDismissed = ref(sessionStorage.getItem('ccb_backup_reminder_dismissed') === '1');
+const monthlyTrend = ref([]);
+
+const showBackupReminder = computed(() => {
+  if (backupReminderDismissed.value) return false;
+  if (!authStore.isAdmin) return false;
+  const lastBackup = settingsStore.settings?.last_backup_at;
+  if (!lastBackup) return true;
+  const diffDays = (Date.now() - new Date(String(lastBackup).replace(' ', 'T')).getTime()) / 86400000;
+  return diffDays >= 7;
+});
+
+function dismissBackupReminder() {
+  backupReminderDismissed.value = true;
+  sessionStorage.setItem('ccb_backup_reminder_dismissed', '1');
+}
+
+const showLicenseBanner = computed(() => {
+  const st = licenseStore.state;
+  if (!st) return false;
+  if (st.readOnly || st.type === 'grace' || st.type === 'expired' || st.type === 'invalid') return true;
+  if (st.type === 'licensed' && st.daysRemaining <= 30) return true;
+  if (st.type === 'trial' && st.daysRemaining <= 7) return true;
+  return false;
+});
 
 function navigateToDefaulters() {
   router.push({ name: 'Defaulters' });
@@ -125,7 +157,7 @@ async function loadDashboardData() {
     const recent = await db.select(`
       SELECT
         dec.id,
-        dec.slip_number,
+        COALESCE(dec.reference_no, dec.slip_number) as reference_no,
         dec.date_submitted,
         dec.declaration_type,
         dec.received_by_name,
@@ -138,8 +170,28 @@ async function loadDashboardData() {
       LIMIT 10
     `);
     recentDeclarations.value = recent;
+
+    // Monthly submission trend for current year
+    const monthRows = await db.select(
+      `SELECT strftime('%m', date_submitted) as month, COUNT(*) as count
+       FROM declarations
+       WHERE strftime('%Y', date_submitted) = ?
+       GROUP BY month
+       ORDER BY month`,
+      [currentYear.toString()]
+    );
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const map = {};
+    for (const r of monthRows) map[r.month] = r.count;
+    const maxCount = Math.max(...Object.values(map), 1);
+    monthlyTrend.value = monthNames.map((label, idx) => {
+      const key = String(idx + 1).padStart(2, '0');
+      const count = map[key] || 0;
+      return { label, count, pct: Math.round((count / maxCount) * 100) };
+    });
   } catch (error) {
     console.error('Failed to load dashboard:', error);
+    toast.error('Failed to load dashboard data: ' + String(error?.message || error));
   } finally {
     isLoading.value = false;
   }
@@ -174,6 +226,7 @@ function getComplianceColor(rate) {
 
 onMounted(async () => {
   await settingsStore.loadSettings();
+  await licenseStore.refresh();
   await loadDashboardData();
 });
 </script>
@@ -192,9 +245,57 @@ onMounted(async () => {
       </div>
     </div>
 
+    <!-- License / Grace / Read-Only Banner -->
+    <div
+      v-if="showLicenseBanner"
+      :class="[
+        'p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+        licenseStore.isReadOnly
+          ? 'bg-red-50 border-red-300 text-red-900'
+          : 'bg-amber-50 border-amber-300 text-amber-900'
+      ]"
+    >
+      <div class="flex items-center gap-3">
+        <Shield class="w-5 h-5 flex-shrink-0" :class="licenseStore.isReadOnly ? 'text-red-600' : 'text-amber-600'" />
+        <div>
+          <p class="font-semibold text-sm">{{ licenseStore.state?.label }}</p>
+          <p class="text-xs opacity-90">{{ licenseStore.state?.bannerMessage }}</p>
+        </div>
+      </div>
+      <router-link
+        v-if="authStore.isAdmin"
+        to="/license"
+        class="btn-primary text-xs px-3 py-1.5 self-start sm:self-auto"
+      >
+        Manage License
+      </router-link>
+    </div>
+
+    <!-- 7-Day Backup Reminder Banner -->
+    <div
+      v-if="showBackupReminder"
+      class="p-4 rounded-xl border bg-blue-50 border-blue-200 text-blue-900 flex items-center justify-between gap-3"
+    >
+      <div class="flex items-center gap-3">
+        <Download class="w-5 h-5 text-blue-600 flex-shrink-0" />
+        <p class="text-sm">
+          <strong>Backup Reminder:</strong>
+          {{ settingsStore.settings?.last_backup_at ? 'It has been more than 7 days since your last database backup.' : 'No database backup has been recorded yet.' }}
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <router-link to="/settings?tab=backup" class="btn-secondary text-xs px-3 py-1.5">
+          Backup Now
+        </router-link>
+        <button @click="dismissBackupReminder" class="p-1 rounded hover:bg-blue-100" title="Dismiss for this session">
+          <X class="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+
     <!-- Stat Cards -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-      <router-link to="/organizations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/organizations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Total MDAs</p>
@@ -210,7 +311,7 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/declarants" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/declarants" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Total Declarants</p>
@@ -226,7 +327,7 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/declarations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/declarations" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Submitted ({{ currentYear }})</p>
@@ -242,7 +343,7 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/defaulters" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/defaulters" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Not Submitted / Defaulters</p>
@@ -258,7 +359,7 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/verification-due" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/verification-due" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Verification Due (4-Year)</p>
@@ -274,7 +375,7 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/visits" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer" custom>
+      <router-link to="/visits" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm font-medium text-text-secondary">Upcoming Visits</p>
@@ -345,34 +446,57 @@ onMounted(async () => {
           <h2 class="text-lg font-semibold text-text-primary">Quick Actions</h2>
         </div>
         <div class="p-4 space-y-3">
-          <router-link to="/organizations" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isRegistry" to="/organizations" class="btn-secondary w-full flex items-center justify-start gap-3">
             <Building2 class="w-5 h-5" />
             <span>Add MDA</span>
           </router-link>
-          <router-link to="/declarants" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isRegistry" to="/declarants" class="btn-secondary w-full flex items-center justify-start gap-3">
             <Users class="w-5 h-5" />
             <span>Add Declarant</span>
           </router-link>
-          <router-link to="/declarations" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isRegistry" to="/declarations" class="btn-secondary w-full flex items-center justify-start gap-3">
             <FileText class="w-5 h-5" />
             <span>Receive Declaration</span>
           </router-link>
-          <router-link to="/defaulters" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link to="/defaulters" class="btn-secondary w-full flex items-center justify-start gap-3">
             <AlertTriangle class="w-5 h-5" />
             <span>View Defaulters</span>
           </router-link>
-          <router-link to="/visits" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isVerification" to="/visits" class="btn-secondary w-full flex items-center justify-start gap-3">
             <Calendar class="w-5 h-5" />
             <span>Schedule Visit</span>
           </router-link>
-          <router-link to="/verification-due" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isVerification" to="/verification-due" class="btn-secondary w-full flex items-center justify-start gap-3">
             <UserCheck class="w-5 h-5" />
             <span>Record Verification</span>
           </router-link>
-          <router-link to="/activities" class="btn-secondary w-full justify-start gap-3" custom>
+          <router-link v-if="authStore.isVerification" to="/activities" class="btn-secondary w-full flex items-center justify-start gap-3">
             <ClipboardList class="w-5 h-5" />
             <span>Add Activity</span>
           </router-link>
+        </div>
+      </div>
+    </div>
+
+    <!-- Monthly Submission Trend -->
+    <div class="card p-5">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-semibold text-text-primary flex items-center gap-2">
+          <TrendingUp class="w-5 h-5 text-primary" />
+          Monthly Declarations Submitted ({{ currentYear }})
+        </h2>
+        <span class="text-sm text-text-secondary">Total: {{ stats.submittedCurrentYear }}</span>
+      </div>
+      <div class="grid grid-cols-12 gap-2 items-end h-32 pt-4">
+        <div v-for="m in monthlyTrend" :key="m.label" class="flex flex-col items-center gap-1 h-full justify-end">
+          <span class="text-xs font-medium text-text-secondary">{{ m.count || '' }}</span>
+          <div class="w-full bg-gray-100 rounded-t flex items-end h-20 overflow-hidden">
+            <div
+              class="w-full bg-primary rounded-t transition-all duration-300"
+              :style="{ height: (m.count > 0 ? Math.max(m.pct, 8) : 0) + '%' }"
+            />
+          </div>
+          <span class="text-[11px] text-text-secondary">{{ m.label }}</span>
         </div>
       </div>
     </div>

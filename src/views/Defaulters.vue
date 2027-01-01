@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth';
 import { db } from '@/services/db';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
+import { toast } from '@/composables/useToast';
 import {
   Users,
   AlertTriangle,
@@ -43,6 +44,8 @@ const columns = [
   { key: 'organization_name', label: 'Organization', sortable: true },
   { key: 'phone', label: 'Phone', sortable: false },
   { key: 'date_due_for_declaration', label: 'Due Date', sortable: true },
+  { key: 'days_overdue', label: 'Days Overdue', sortable: true },
+  { key: 'last_declaration_date', label: 'Last Declaration', sortable: true },
   { key: 'declaration_cycle_year', label: 'Cycle Year', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
 ];
@@ -82,7 +85,8 @@ async function loadData() {
         ) as last_declaration_date
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
-      WHERE d.status = 'not_submitted' AND d.deleted_at IS NULL AND o.deleted_at IS NULL
+      WHERE (d.status = 'not_submitted' OR (d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration < date('now') AND NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND dec2.next_due_date >= date('now'))))
+        AND d.deleted_at IS NULL AND o.deleted_at IS NULL
     `;
     const params = [];
 
@@ -133,7 +137,7 @@ function viewDeclarant(declarantId) {
 
 function exportDefaulters() {
   if (defaulters.value.length === 0) {
-    alert('No defaulters to export');
+    toast.warning('No defaulters to export');
     return;
   }
 
@@ -179,7 +183,7 @@ function exportDefaulters() {
 
 function printDefaultersList() {
   if (defaulters.value.length === 0) {
-    alert('No defaulters to print');
+    toast.warning('No defaulters to print');
     return;
   }
 
@@ -195,7 +199,7 @@ function printDefaultersList() {
   // Create print window
   const printWindow = window.open('', '_blank', 'width=1200,height=800');
   if (!printWindow) {
-    alert('Please allow popups to print');
+    toast.error('Please allow popups to print');
     return;
   }
 

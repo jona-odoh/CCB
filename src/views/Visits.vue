@@ -2,8 +2,10 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { toast } from '@/composables/useToast';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -33,7 +35,8 @@ import { useSettingsStore } from '@/stores/settings';
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isVerification);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isVerification) && !licenseStore.isReadOnly);
 
 const isLoading = ref(false);
 const searchQuery = ref('');
@@ -303,7 +306,7 @@ async function handleSubmit() {
     await loadData();
   } catch (error) {
     console.error('Failed to save visit:', error);
-    alert('Failed to save visit: ' + (error.message || error));
+    toast.error('Failed to save visit: ' + String(error?.message || error));
   }
 }
 
@@ -327,14 +330,14 @@ async function handleDelete() {
     await loadData();
   } catch (error) {
     console.error('Failed to delete visit:', error);
-    alert('Failed to delete visit.');
+    toast.error('Failed to delete visit: ' + String(error?.message || error));
   }
 }
 
 function exportVisits() {
   const data = getCurrentVisits();
   if (data.length === 0) {
-    alert('No visits to export');
+    toast.warning('No visits to export');
     return;
   }
 
@@ -363,13 +366,13 @@ function exportVisits() {
 function printVisitsList() {
   const data = getCurrentVisits();
   if (data.length === 0) {
-    alert('No visits to print');
+    toast.warning('No visits to print');
     return;
   }
 
   const printWindow = window.open('', '_blank', 'width=1200,height=800');
   if (!printWindow) {
-    alert('Please allow popups to print');
+    toast.error('Please allow popups to print');
     return;
   }
 

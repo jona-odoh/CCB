@@ -7,6 +7,7 @@ import { audit } from '@/services/audit';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
+import { toast } from '@/composables/useToast';
 import {
   Building2,
   Download,
@@ -507,7 +508,7 @@ async function generateReport() {
     chartData.value = chart;
   } catch (error) {
     console.error('Failed to generate report:', error);
-    alert('Failed to generate report: ' + (error.message || error));
+    toast.error('Failed to generate report: ' + String(error?.message || error));
   } finally {
     isLoading.value = false;
   }
@@ -515,12 +516,12 @@ async function generateReport() {
 
 function exportReport() {
   if (activeReport.value === 'summary') {
-    alert('Executive Summary export not supported - use Print instead');
+    toast.info('Executive Summary export is not tabular — use Print Report instead');
     return;
   }
   
   if (!reportData.value || reportData.value.length === 0) {
-    alert('No data to export');
+    toast.warning('No data to export');
     return;
   }
 
@@ -540,7 +541,7 @@ function exportReport() {
 function printReport() {
   const printWindow = window.open('', '_blank', 'width=1200,height=800');
   if (!printWindow) {
-    alert('Please allow popups to print');
+    toast.error('Please allow popups to print');
     return;
   }
 
@@ -769,6 +770,49 @@ function getVerificationStatusClass(status) {
   }
 }
 
+function getTableColumns() {
+  return getPrintColumns();
+}
+
+function formatValue(val, key) {
+  if (val === null || val === undefined || val === '') return '—';
+  if (['date_submitted', 'visit_date', 'date', 'next_due_date', 'next_verification_due', 'last_verification_date', 'date_due_for_declaration', 'last_declaration_date'].includes(key)) {
+    return formatDate(val);
+  }
+  if (key === 'team_members') {
+    return Array.isArray(val) ? val.join(', ') : String(val);
+  }
+  if (key === 'compliance_rate') {
+    return `${val}%`;
+  }
+  if (key === 'status' || key === 'verification_status') {
+    return String(val).replace(/_/g, ' ');
+  }
+  return val;
+}
+
+const cssBarItems = computed(() => {
+  if (!chartData.value || !chartData.value.labels?.length) return [];
+  const ds = chartData.value.datasets?.[0];
+  if (!ds || !ds.data?.length) return [];
+  const maxVal = activeReport.value === 'compliance'
+    ? 100
+    : Math.max(...ds.data.map(v => Number(v) || 0), 1);
+  return chartData.value.labels.map((label, i) => {
+    const value = Number(ds.data[i]) || 0;
+    const color = Array.isArray(ds.backgroundColor)
+      ? ds.backgroundColor[i % ds.backgroundColor.length]
+      : (ds.backgroundColor || '#14532D');
+    return {
+      label,
+      value,
+      pct: Math.min(100, Math.round((value / maxVal) * 100)),
+      suffix: activeReport.value === 'compliance' ? '%' : '',
+      color,
+    };
+  });
+});
+
 onMounted(async () => {
   await loadFilters();
   await generateReport();
@@ -844,11 +888,20 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Chart (for reports with charts) -->
-    <div v-if="chartData && activeReport !== 'summary'" class="card p-4">
+    <!-- Chart (CSS horizontal bars, 100% offline) -->
+    <div v-if="cssBarItems.length > 0 && activeReport !== 'summary'" class="card p-4">
       <h3 class="text-lg font-semibold text-text-primary mb-4">{{ reportTypes.find(r => r.id === activeReport)?.label }} - Chart</h3>
-      <div class="h-64">
-        <canvas ref="chartCanvas"></canvas>
+      <div class="space-y-2.5">
+        <div v-for="(bar, idx) in cssBarItems" :key="idx" class="flex items-center gap-3 text-sm">
+          <div class="w-44 truncate text-text-primary font-medium" :title="bar.label">{{ bar.label }}</div>
+          <div class="flex-1 h-5 bg-gray-100 rounded overflow-hidden">
+            <div
+              class="h-full rounded transition-all duration-300"
+              :style="{ width: bar.pct + '%', backgroundColor: bar.color }"
+            />
+          </div>
+          <div class="w-16 text-right font-semibold text-text-primary">{{ bar.value }}{{ bar.suffix }}</div>
+        </div>
       </div>
     </div>
 
@@ -977,20 +1030,3 @@ onMounted(async () => {
     </div>
   </div>
 </template>
-
-<script>
-import { ref, onMounted, nextTick } from 'vue';
-
-export default {
-  setup() {
-    const chartCanvas = ref(null);
-    
-    onMounted(() => {
-      // Chart.js would be used here if needed
-      // For now using CSS-based charts in the components
-    });
-    
-    return { chartCanvas };
-  }
-}
-</script>

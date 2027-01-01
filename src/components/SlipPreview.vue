@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
 import { Printer, X, Check } from 'lucide-vue-next';
-import { generateQRCode, formatReceivedDate, numberToWords } from '@/services/slip';
+import { formatReceivedDate, numberToWords } from '@/services/slip';
 
 /**
  * @typedef {Object} SlipData
@@ -32,29 +32,11 @@ const props = defineProps([
 ]);
 const emit = defineEmits(['update:modelValue', 'close', 'printed']);
 
-const qrCodeDataUrl = ref('');
-const isGeneratingQR = ref(false);
 const printSignature = ref(false);
 const watermarkLoaded = ref(false);
 
 /** @type {HTMLImageElement|null} */
 let watermarkImg = null;
-
-async function generateQR() {
-  if (!props.slipData) return;
-  isGeneratingQR.value = true;
-  try {
-    qrCodeDataUrl.value = await generateQRCode(
-      props.slipData.reference_no,
-      props.slipData.declarant_name,
-      props.slipData.date_submitted
-    );
-  } catch (error) {
-    console.error('QR code generation failed:', error);
-  } finally {
-    isGeneratingQR.value = false;
-  }
-}
 
 function loadWatermark() {
   watermarkImg = new Image();
@@ -63,19 +45,24 @@ function loadWatermark() {
   watermarkImg.onerror = () => { watermarkLoaded.value = false; };
 }
 
-onMounted(() => {
-  if (props.slipData?.print_signature_default !== undefined) {
-    printSignature.value = props.slipData.print_signature_default;
+function syncPrintSignatureDefault() {
+  if (!props.slipData?.signature_image) {
+    printSignature.value = false;
+  } else if (props.slipData?.print_signature_default !== undefined) {
+    printSignature.value = !!props.slipData.print_signature_default;
   } else {
     printSignature.value = true;
   }
-  generateQR();
+}
+
+onMounted(() => {
+  syncPrintSignatureDefault();
   loadWatermark();
 });
 
 watch(() => props.modelValue, (val) => {
   if (val && props.slipData) {
-    generateQR();
+    syncPrintSignatureDefault();
   }
 });
 
@@ -128,7 +115,6 @@ const formattedCopies = computed(() => {
           </label>
           <button
             @click="handlePrint"
-            :disabled="isGeneratingQR"
             class="btn-primary flex items-center gap-2"
           >
             <Printer class="w-4 h-4" />
@@ -181,7 +167,7 @@ const formattedCopies = computed(() => {
                   FEDERAL SECRETARIAT COMPLEX &bull; P.M.B. 155, ABUJA F.C.T.
                 </p>
                 <p class="text-sm font-medium text-gray-700">
-                  TEL: +234-9-XXXXXXXX &bull; E-mail: info@ccb.gov.ng
+                  TEL: +234 (0) 708 374 2283 &bull; E-mail: chairmanccb@ccb.gov.ng
                 </p>
               </div>
             </div>
@@ -218,7 +204,7 @@ const formattedCopies = computed(() => {
               <div class="flex items-baseline gap-2">
                 <span class="flex-shrink-0 w-40 text-right text-gray-600">Received From:</span>
                 <span class="flex-1 border-b border-gray-400 pb-1 px-2 min-w-[180px]">
-                  {{ slipData?.declarant_name || '—' }}
+                  {{ slipData?.declarant_name || slipData?.declarantName || '—' }}
                 </span>
                 <span class="flex-shrink-0 w-16 text-center text-gray-600">-</span>
                 <span class="border-b border-gray-400 pb-1 px-2 min-w-[80px] text-center">
@@ -247,25 +233,11 @@ const formattedCopies = computed(() => {
               </div>
             </div>
 
-            <!-- QR Code + Date Received -->
+            <!-- Date Received -->
             <div class="flex items-start justify-between mt-10 mb-8 gap-8">
               <div class="flex-1">
                 <p class="text-sm font-medium text-gray-600">Date Received:</p>
                 <p class="text-lg font-bold text-gray-900 mt-1">{{ formattedReceivedDate }}</p>
-              </div>
-              <div class="flex-shrink-0 w-32 h-32 flex items-center justify-center bg-gray-50 rounded border border-gray-200">
-                <div v-if="isGeneratingQR" class="w-full h-full flex items-center justify-center">
-                  <span class="text-xs text-text-secondary">Generating...</span>
-                </div>
-                <img
-                  v-else-if="qrCodeDataUrl"
-                  :src="qrCodeDataUrl"
-                  alt="QR Code"
-                  class="w-28 h-28"
-                />
-                <div v-else class="w-full h-full flex items-center justify-center">
-                  <span class="text-xs text-text-secondary">QR Code</span>
-                </div>
               </div>
             </div>
 

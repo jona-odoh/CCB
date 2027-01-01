@@ -1,10 +1,14 @@
 <script setup>
 import { ref, onMounted, computed, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { invoke } from '@tauri-apps/api/core';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { getStateCode } from '@/services/slip';
+import { toast } from '@/composables/useToast';
 import * as crypto from 'crypto-js';
 import Modal from '@/components/Modal.vue';
 import {
@@ -26,8 +30,10 @@ import {
   Key,
 } from 'lucide-vue-next';
 
+const route = useRoute();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+const licenseStore = useLicenseStore();
 
 const activeTab = ref('office');
 const isSaving = ref(false);
@@ -73,8 +79,20 @@ const passwordForm = ref({
   confirm: '',
 });
 
-// Backup
+// Backup & Restore
 const backupStatus = ref('');
+const backupError = ref('');
+const isBackingUp = ref(false);
+const isRestoring = ref(false);
+const dbInfo = ref(null);
+const restoreFile = ref(null);
+const restoreFileInput = ref(null);
+const showRestoreConfirm = ref(false);
+const showRestartPrompt = ref(false);
+const lastSafetyBackupPath = ref('');
+
+const lastBackupAt = computed(() => settingsStore.settings?.last_backup_at || '');
+const canRestore = computed(() => authStore.isDirector);
 
 const tabs = computed(() => [
   { id: 'office', label: 'Office Settings', icon: Building2 },
@@ -88,27 +106,36 @@ const tabs = computed(() => [
 
 async function loadData() {
   await settingsStore.loadSettings();
+  const s = settingsStore.settings || {};
   officeSettings.value = {
-    state_name: settingsStore.settings.value.state_name || '',
-    state_code: settingsStore.settings.value.state_code || '',
-    office_name: settingsStore.settings.value.office_name || '',
+    state_name: s.state_name || '',
+    state_code: s.state_code || '',
+    office_name: s.office_name || '',
   };
   
   // Derive state_code from state_name if empty
   if (!officeSettings.value.state_code && officeSettings.value.state_name) {
     officeSettings.value.state_code = getStateCode(officeSettings.value.state_name);
-    // Persist derived code
     await settingsStore.updateSetting('state_code', officeSettings.value.state_code);
   }
 
   issuingSettings.value = {
-    issuing_authority_name: settingsStore.settings.value.issuing_authority_name || '',
-    issuing_authority_title: settingsStore.settings.value.issuing_authority_title || '',
-    signature_image: settingsStore.settings.value.signature_image || '',
-    print_signature_default: settingsStore.settings.value.print_signature_default === '1',
-    signaturePreview: settingsStore.settings.value.signature_image || '',
+    issuing_authority_name: s.issuing_authority_name || '',
+    issuing_authority_title: s.issuing_authority_title || '',
+    signature_image: s.signature_image || '',
+    print_signature_default: s.print_signature_default === '1',
+    signaturePreview: s.signature_image || '',
   };
   await loadUsers();
+  await loadDbInfo();
+}
+
+async function loadDbInfo() {
+  try {
+    dbInfo.value = await invoke('get_db_info');
+  } catch (err) {
+    console.error('Failed to load DB info:', err);
+  }
 }
 
 async function loadUsers() {
@@ -144,13 +171,13 @@ async function saveOfficeSettings() {
     });
     if (success) {
       await audit.update('settings', 'office', officeSettings.value);
-      alert('Settings saved successfully');
+      toast.success('Office settings saved successfully');
     } else {
-      alert('Failed to save settings');
+      toast.error('Failed to save office settings');
     }
   } catch (error) {
     console.error('Failed to save settings:', error);
-    alert('Failed to save settings');
+    toast.error('Failed to save settings: ' + String(error?.message || error));
   } finally {
     isSaving.value = false;
   }
@@ -167,13 +194,13 @@ async function saveIssuingSettings() {
     });
     if (success) {
       await audit.update('settings', 'issuing_authority', issuingSettings.value);
-      alert('Issuing Authority settings saved successfully');
+      toast.success('Issuing Authority settings saved successfully');
     } else {
-      alert('Failed to save settings');
+      toast.error('Failed to save Issuing Authority settings');
     }
   } catch (error) {
     console.error('Failed to save issuing authority settings:', error);
-    alert('Failed to save settings: ' + String(error?.message || error));
+    toast.error('Failed to save settings: ' + String(error?.message || error));
   } finally {
     isSaving.value = false;
   }
@@ -184,12 +211,12 @@ function handleSignatureUpload(event) {
   if (!file) return;
   
   if (!['image/png', 'image/jpeg'].includes(file.type)) {
-    alert('Only PNG and JPG images are allowed');
+    toast.error('Only PNG and JPG images are allowed');
     return;
   }
   
   if (file.size > 2 * 1024 * 1024) {
-    alert('Image must be less than 2MB');
+    toast.error('Image must be less than 2MB');
     return;
   }
   
@@ -249,7 +276,7 @@ function openEditUserModal(user) {
 
 async function saveUser() {
   if (!userForm.value.full_name || !userForm.value.username || (!editingUser.value && !userForm.value.password)) {
-    alert('Please fill in all required fields');
+    toast.warning('Please fill in all required fields');
     return;
   }
 
@@ -288,15 +315,16 @@ async function saveUser() {
     }
 
     showAddUserModal.value = false;
+    toast.success(editingUser.value ? 'User updated successfully' : 'User created successfully');
     userForm.value = { full_name: '', username: '', password: '', role: 'viewer', phone: '' };
     editingUser.value = null;
     await loadUsers();
   } catch (error) {
     console.error('Failed to save user:', error);
     if (error.message?.includes('UNIQUE constraint failed')) {
-      alert('Username already exists');
+      toast.error('Username already exists');
     } else {
-      alert('Failed to save user');
+      toast.error('Failed to save user: ' + String(error?.message || error));
     }
   }
 }
@@ -312,16 +340,16 @@ async function resetUserPassword() {
   try {
     const result = await authStore.resetUserPassword(userToReset.value, userForm.value.password);
     if (result.success) {
-      alert('Password reset successfully');
+      toast.success('Password reset successfully');
       showResetPasswordModal.value = false;
       userForm.value.password = '';
       userToReset.value = null;
     } else {
-      alert('Failed to reset password: ' + (result.error || 'Unknown error'));
+      toast.error('Failed to reset password: ' + (result.error || 'Unknown error'));
     }
   } catch (error) {
     console.error('Failed to reset password:', error);
-    alert('Failed to reset password');
+    toast.error('Failed to reset password: ' + String(error?.message || error));
   }
 }
 
@@ -333,58 +361,129 @@ async function toggleUserActive(user) {
       [user.is_active ? 0 : 1, now, user.id]
     );
     await audit.update('user', user.id, { is_active: user.is_active ? 0 : 1 });
+    toast.success(user.is_active ? 'User deactivated' : 'User activated');
     await loadUsers();
   } catch (error) {
     console.error('Failed to toggle user:', error);
-    alert('Failed to update user status');
+    toast.error('Failed to update user status: ' + String(error?.message || error));
   }
 }
 
 async function changePassword() {
   if (!passwordForm.value.current || !passwordForm.value.new || !passwordForm.value.confirm) {
-    alert('Please fill in all fields');
+    toast.warning('Please fill in all fields');
     return;
   }
   if (passwordForm.value.new !== passwordForm.value.confirm) {
-    alert('New passwords do not match');
+    toast.error('New passwords do not match');
     return;
   }
   if (passwordForm.value.new.length < 6) {
-    alert('Password must be at least 6 characters');
+    toast.warning('Password must be at least 6 characters');
     return;
   }
 
   try {
     const result = await authStore.changePassword(passwordForm.value.current, passwordForm.value.new);
     if (result.success) {
-      alert('Password changed successfully');
+      toast.success('Password changed successfully');
       passwordForm.value = { current: '', new: '', confirm: '' };
     } else {
-      alert(result.error || 'Failed to change password');
+      toast.error(result.error || 'Failed to change password');
     }
   } catch (error) {
     console.error('Failed to change password:', error);
-    alert('Failed to change password');
+    toast.error('Failed to change password: ' + String(error?.message || error));
   }
 }
 
 async function backupDatabase() {
+  isBackingUp.value = true;
+  backupError.value = '';
+  backupStatus.value = 'Flushing database and creating backup...';
   try {
-    backupStatus.value = 'Preparing backup...';
-    // Use db service to ensure DB is loaded
-    await db.execute("VACUUM INTO 'ccb_backup.db'", []);
-    backupStatus.value = 'Backup completed successfully';
+    // Checkpoint WAL before copying DB file
+    try {
+      await db.execute('PRAGMA wal_checkpoint(TRUNCATE)', []);
+    } catch {
+      // ignore if not in WAL mode
+    }
+
+    const result = await invoke('create_database_backup');
+    const bytes = new Uint8Array(result.bytes);
+    const blob = new Blob([bytes], { type: 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = result.filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    const now = db.nowISO();
+    await db.execute(
+      `INSERT INTO settings (key, value) VALUES ('last_backup_at', ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      [now]
+    );
+    await settingsStore.loadSettings();
+    await audit.create('backup', result.filename, { saved_path: result.saved_path, size_bytes: result.size_bytes });
+
+    backupStatus.value = `Backup saved (${(result.size_bytes / 1024).toFixed(1)} KB): ${result.saved_path}`;
+    toast.success(`Backup created: ${result.filename}`);
   } catch (error) {
     console.error('Backup failed:', error);
-    backupStatus.value = 'Backup failed';
+    backupError.value = String(error?.message || error);
+    backupStatus.value = '';
+    toast.error('Backup failed: ' + backupError.value);
+  } finally {
+    isBackingUp.value = false;
   }
 }
 
-function hashPassword(password) {
-  return crypto.SHA256(password).toString(crypto.enc.Hex);
+function handleRestoreFileSelect(event) {
+  const file = event.target?.files?.[0];
+  if (!file) return;
+  restoreFile.value = file;
+  showRestoreConfirm.value = true;
+}
+
+async function executeRestore() {
+  if (!restoreFile.value || !canRestore.value) return;
+  isRestoring.value = true;
+  backupError.value = '';
+  try {
+    const buffer = await restoreFile.value.arrayBuffer();
+    const bytes = Array.from(new Uint8Array(buffer));
+    const result = await invoke('restore_database_backup', { bytes });
+    lastSafetyBackupPath.value = result.safety_backup_path;
+    showRestoreConfirm.value = false;
+    restoreFile.value = null;
+    if (restoreFileInput.value) restoreFileInput.value.value = '';
+    showRestartPrompt.value = true;
+    toast.success('Database restored. Please restart the application.');
+  } catch (error) {
+    console.error('Restore failed:', error);
+    backupError.value = String(error?.message || error);
+    toast.error('Restore failed: ' + backupError.value);
+  } finally {
+    isRestoring.value = false;
+  }
+}
+
+async function restartApplication() {
+  try {
+    await invoke('restart_app');
+  } catch (err) {
+    toast.info('Please close and reopen the application manually to load the restored database.');
+  }
 }
 
 onMounted(() => {
+  if (route.query.tab && typeof route.query.tab === 'string') {
+    activeTab.value = route.query.tab;
+  }
   loadData();
 });
 </script>
@@ -782,27 +881,116 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Backup Tab -->
+      <!-- Backup & Restore Tab -->
       <div v-if="activeTab === 'backup'" class="p-6 space-y-6">
-        <h2 class="text-lg font-semibold text-text-primary">Database Backup</h2>
-        <p class="text-text-secondary">Create a backup of the SQLite database file.</p>
+        <h2 class="text-lg font-semibold text-text-primary">Database Backup & Restore</h2>
+        <p class="text-text-secondary">Back up your local SQLite database or restore from a previous backup file. Works 100% offline.</p>
 
-        <div class="card p-6 max-w-md">
-          <button
-            @click="backupDatabase"
-            :disabled="backupStatus === 'Preparing backup...'"
-            class="btn-primary w-full flex items-center justify-center gap-2"
-          >
-            <Download class="w-4 h-4" />
-            {{ backupStatus || 'Create Backup' }}
-          </button>
-          <p v-if="backupStatus" class="text-sm mt-3 text-center" :class="backupStatus.includes('failed') ? 'text-red-600' : 'text-green-600'">
-            {{ backupStatus }}
-          </p>
-          <p class="text-xs text-text-secondary mt-4 text-center">
-            Backup creates a copy of the database file (ccb.db) including all organizations, declarants, declarations, users, settings, and audit logs.
-          </p>
+        <div v-if="backupError" class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm flex items-center gap-2">
+          <AlertTriangle class="w-5 h-5 flex-shrink-0" />
+          <span>{{ backupError }}</span>
         </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Backup Card -->
+          <div class="card p-6 space-y-4">
+            <h3 class="font-semibold text-text-primary flex items-center gap-2">
+              <Download class="w-5 h-5 text-primary" />
+              Backup Database
+            </h3>
+            <div class="text-sm space-y-1 bg-gray-50 p-3 rounded-lg">
+              <div class="flex justify-between">
+                <span class="text-text-secondary">Last Backup:</span>
+                <span class="font-medium">{{ lastBackupAt ? new Date(lastBackupAt.replace(' ', 'T')).toLocaleString('en-GB') : 'Never' }}</span>
+              </div>
+              <div v-if="dbInfo" class="flex justify-between">
+                <span class="text-text-secondary">Database Size:</span>
+                <span class="font-medium">{{ (dbInfo.size_bytes / 1024).toFixed(1) }} KB</span>
+              </div>
+              <div v-if="dbInfo" class="text-xs text-text-secondary pt-1 break-all">
+                Location: <code>{{ dbInfo.db_path }}</code>
+              </div>
+            </div>
+            <button
+              @click="backupDatabase"
+              :disabled="isBackingUp"
+              class="btn-primary w-full flex items-center justify-center gap-2"
+            >
+              <Download class="w-4 h-4" />
+              {{ isBackingUp ? 'Creating Backup...' : 'Backup Now' }}
+            </button>
+            <p v-if="backupStatus" class="text-xs text-green-700 break-all">{{ backupStatus }}</p>
+            <p class="text-xs text-text-secondary">
+              Creates a timestamped copy in the local backups folder AND downloads a <code>.db</code> file you can copy to an external drive.
+            </p>
+          </div>
+
+          <!-- Restore Card (Director only) -->
+          <div class="card p-6 space-y-4">
+            <h3 class="font-semibold text-text-primary flex items-center gap-2">
+              <Upload class="w-5 h-5 text-amber-600" />
+              Restore from Backup
+            </h3>
+            <div v-if="!canRestore" class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
+              Only the <strong>Director</strong> role can restore the database from a backup file.
+            </div>
+            <template v-else>
+              <p class="text-sm text-text-secondary">
+                Select a previously exported <code>.db</code> backup file. An automatic safety backup of the current database will be created before restoring.
+              </p>
+              <input
+                ref="restoreFileInput"
+                type="file"
+                accept=".db,.sqlite,.sqlite3"
+                class="hidden"
+                @change="handleRestoreFileSelect"
+              />
+              <button
+                type="button"
+                @click="restoreFileInput?.click()"
+                :disabled="isRestoring"
+                class="btn-secondary w-full flex items-center justify-center gap-2"
+              >
+                <Upload class="w-4 h-4" />
+                {{ isRestoring ? 'Restoring...' : 'Select Backup File to Restore' }}
+              </button>
+            </template>
+          </div>
+        </div>
+
+        <!-- Restore Confirmation Modal -->
+        <Modal v-model="showRestoreConfirm" title="Confirm Database Restore" size="md">
+          <div class="space-y-3 text-sm text-text-secondary">
+            <p>
+              Are you sure you want to restore the database from
+              <strong class="text-text-primary">{{ restoreFile?.name }}</strong>?
+            </p>
+            <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800">
+              This will replace all current data with the backup. An automatic safety backup of your current database will be saved first.
+            </div>
+          </div>
+          <template #footer>
+            <button type="button" @click="showRestoreConfirm = false; restoreFile = null" class="btn-secondary">Cancel</button>
+            <button type="button" @click="executeRestore" :disabled="isRestoring" class="btn-danger">
+              {{ isRestoring ? 'Restoring...' : 'Yes, Restore Database' }}
+            </button>
+          </template>
+        </Modal>
+
+        <!-- Restart Required Modal -->
+        <Modal v-model="showRestartPrompt" title="Restore Complete — Restart Required" size="md">
+          <div class="space-y-3 text-sm text-text-secondary">
+            <p class="text-green-800 font-medium">Database restored successfully!</p>
+            <p v-if="lastSafetyBackupPath" class="text-xs break-all">
+              Safety backup saved to: <code>{{ lastSafetyBackupPath }}</code>
+            </p>
+            <p>You must restart the application so SQLite loads the restored database cleanly.</p>
+          </div>
+          <template #footer>
+            <button type="button" @click="showRestartPrompt = false" class="btn-secondary">Later</button>
+            <button type="button" @click="restartApplication" class="btn-primary">Restart Now</button>
+          </template>
+        </Modal>
       </div>
 
       <!-- License Tab -->
@@ -830,22 +1018,22 @@ onMounted(() => {
             <div class="w-20 h-20 rounded-xl bg-primary flex items-center justify-center mx-auto mb-4">
               <Shield class="w-10 h-10 text-white" />
             </div>
-            <h2 class="text-xl font-bold text-text-primary">CCB State Office Management System</h2>
-            <p class="text-text-secondary mt-1">Version 1.0.0</p>
+            <h2 class="text-xl font-bold text-text-primary">CCB Asset Declaration</h2>
+            <p class="text-text-secondary mt-1">State Office Management System · Version 1.0.0</p>
           </div>
 
           <div class="space-y-4 text-sm">
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Application</span>
-              <span class="font-medium">CCB State Office</span>
+              <span class="font-medium">CCB Asset Declaration</span>
             </div>
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Version</span>
-              <span class="font-medium">1.0.0 (Phase 1 MVP)</span>
+              <span class="font-medium">1.0.0</span>
             </div>
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">License</span>
-              <span class="font-medium text-amber-600">Trial</span>
+              <span class="font-medium text-primary">{{ licenseStore.state?.label || 'Trial' }}</span>
             </div>
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Framework</span>
@@ -853,7 +1041,7 @@ onMounted(() => {
             </div>
             <div class="flex justify-between py-2 border-b border-border">
               <span class="text-text-secondary">Database</span>
-              <span class="font-medium">SQLite</span>
+              <span class="font-medium">SQLite (Offline Local)</span>
             </div>
             <div class="flex justify-between py-2">
               <span class="text-text-secondary">Build Date</span>
@@ -862,23 +1050,14 @@ onMounted(() => {
           </div>
 
           <div class="mt-6 p-4 bg-gray-50 rounded-lg text-xs text-text-secondary">
-            <p class="font-medium mb-2">Phase 1 Features:</p>
+            <p class="font-medium mb-2">Included Modules:</p>
             <ul class="space-y-1 list-disc list-inside">
-              <li>Organization (MDA) Management</li>
-              <li>Declarant Management with Excel Import</li>
-              <li>Declaration Receiving & Slip Generation</li>
-              <li>QR Code Acknowledgement Slips (A5)</li>
-              <li>Defaulters Tracking & Reporting</li>
-              <li>Role-based Access Control</li>
-              <li>Audit Logging</li>
-            </ul>
-            <p class="mt-3 font-medium">Planned for Phase 2:</p>
-            <ul class="space-y-1 list-disc list-inside">
-              <li>Verification Visits & Activities</li>
-              <li>Asset Declaration Form Activation</li>
-              <li>Advanced Reporting & Analytics</li>
-              <li>Multi-state Sync & Cloud Backup</li>
-              <li>Enhanced Security (bcrypt, 2FA)</li>
+              <li>Organization (MDA) & Declarant Management with Excel Import/Export</li>
+              <li>Declaration Receiving & Official FORM CCB 1 Acknowledgement Slips</li>
+              <li>Defaulters Tracking, 4-Year Verification & Organization Visits</li>
+              <li>Activities Log, Audit Trail & Compliance Reports</li>
+              <li>Ed25519 Yearly Licensing & Offline Database Backup/Restore</li>
+              <li>Role-Based Access Control</li>
             </ul>
           </div>
         </div>

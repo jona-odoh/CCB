@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useSettingsStore } from '@/stores/settings';
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -9,6 +10,12 @@ const router = createRouter({
       name: 'Login',
       component: () => import('@/views/Login.vue'),
       meta: { requiresAuth: false, layout: 'blank' },
+    },
+    {
+      path: '/change-password',
+      name: 'ForceChangePassword',
+      component: () => import('@/views/ForceChangePassword.vue'),
+      meta: { requiresAuth: true, layout: 'blank' },
     },
     {
       path: '/setup',
@@ -26,25 +33,25 @@ const router = createRouter({
       path: '/organizations',
       name: 'Organizations',
       component: () => import('@/views/Organizations/Index.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'verification', 'viewer'] },
     },
     {
       path: '/organizations/:id',
       name: 'OrganizationView',
       component: () => import('@/views/Organizations/View.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'verification', 'viewer'] },
     },
     {
       path: '/declarants',
       name: 'Declarants',
       component: () => import('@/views/Declarants/Index.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'verification', 'viewer'] },
     },
     {
       path: '/declarants/:id',
       name: 'DeclarantView',
       component: () => import('@/views/Declarants/View.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'verification', 'viewer'] },
     },
     {
       path: '/defaulters',
@@ -56,25 +63,25 @@ const router = createRouter({
       path: '/declarations',
       name: 'Declarations',
       component: () => import('@/views/Declarations/Index.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'viewer'] },
     },
     {
       path: '/verification-due',
       name: 'VerificationDue',
       component: () => import('@/views/VerificationDue.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'verification', 'viewer'] },
     },
     {
       path: '/visits',
       name: 'Visits',
       component: () => import('@/views/Visits.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'verification', 'viewer'] },
     },
     {
       path: '/activities',
       name: 'Activities',
       component: () => import('@/views/Activities.vue'),
-      meta: { requiresAuth: true },
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'verification', 'viewer'] },
     },
     {
       path: '/reports',
@@ -108,12 +115,23 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (authStore.isAuthenticated && to.name === 'Login') {
+    if (authStore.mustChangePassword) {
+      return next({ name: 'ForceChangePassword' });
+    }
     return next({ name: 'Dashboard' });
   }
 
-  // Check if first-time setup is needed (for authenticated users not on setup page)
-  if (authStore.isAuthenticated && to.name !== 'Setup' && to.meta.requiresAuth) {
-    const settingsStore = (await import('@/stores/settings')).useSettingsStore();
+  // Force password change on first login before accessing dashboard or setup
+  if (authStore.isAuthenticated && authStore.mustChangePassword && to.name !== 'ForceChangePassword') {
+    return next({ name: 'ForceChangePassword' });
+  }
+  if (authStore.isAuthenticated && !authStore.mustChangePassword && to.name === 'ForceChangePassword') {
+    return next({ name: 'Dashboard' });
+  }
+
+  // Check if first-time setup is needed (for authenticated users not on setup/change-password page)
+  if (authStore.isAuthenticated && to.name !== 'Setup' && to.name !== 'ForceChangePassword' && to.meta.requiresAuth) {
+    const settingsStore = useSettingsStore();
     await settingsStore.loadSettings();
     if (!settingsStore.stateName) {
       return next({ name: 'Setup' });

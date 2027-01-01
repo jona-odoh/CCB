@@ -2,6 +2,7 @@
 import { ref, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useSettingsStore } from '@/stores/settings';
 import {
   LayoutDashboard,
   Building2,
@@ -22,21 +23,22 @@ import {
 
 const router = useRouter();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
 const isCollapsed = ref(false);
 
-const navItems = [
+const navItems = computed(() => [
   { name: 'Dashboard', path: '/', icon: LayoutDashboard },
   { name: 'Organizations (MDAs)', path: '/organizations', icon: Building2 },
   { name: 'Declarants', path: '/declarants', icon: Users },
   { name: 'Defaulters', path: '/defaulters', icon: AlertTriangle },
-  { name: 'Declarations', path: '/declarations', icon: FileText },
-  { name: 'Verification Due', path: '/verification-due', icon: CheckCircle2 },
-  { name: 'Visits', path: '/visits', icon: Activity },
-  { name: 'Activities', path: '/activities', icon: ClipboardList },
+  { name: 'Declarations', path: '/declarations', icon: FileText, roles: ['director', 'admin', 'registry', 'viewer'] },
+  { name: 'Verification Due', path: '/verification-due', icon: CheckCircle2, roles: ['director', 'admin', 'verification', 'viewer'] },
+  { name: 'Visits', path: '/visits', icon: Activity, roles: ['director', 'admin', 'verification', 'viewer'] },
+  { name: 'Activities', path: '/activities', icon: ClipboardList, roles: ['director', 'admin', 'verification', 'viewer'] },
   { name: 'Reports', path: '/reports', icon: BarChart2 },
   { name: 'Settings', path: '/settings', icon: Settings, roles: ['director', 'admin'] },
   { name: 'License', path: '/license', icon: Key, roles: ['director', 'admin'] },
-].filter(item => !item.roles || item.roles.includes(authStore.userRole));
+].filter(item => !item.roles || item.roles.includes(authStore.userRole)));
 
 function logout() {
   authStore.logout();
@@ -47,7 +49,7 @@ function logout() {
 <template>
   <aside
     :class="[
-      'fixed left-0 top-0 h-screen bg-primary text-white z-40 transition-all duration-300 flex flex-col',
+      'fixed left-0 top-0 h-screen bg-primary text-white z-40 transition-all duration-300 flex flex-col no-print',
       isCollapsed ? 'w-20' : 'w-sidebar',
     ]"
   >
@@ -61,7 +63,7 @@ function logout() {
         />
         <div>
           <p class="font-semibold text-sm">CODE OF CONDUCT BUREAU</p>
-          <p class="text-xs text-green-200 truncate">{{ authStore.stateName || 'State Office' }}</p>
+          <p class="text-xs text-green-200 truncate">{{ settingsStore.stateName || 'State Office' }}</p>
         </div>
       </div>
       <div v-else class="flex justify-center">

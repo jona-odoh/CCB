@@ -2,8 +2,12 @@
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { toast } from '@/composables/useToast';
+import Modal from '@/components/Modal.vue';
+import SlipPreview from '@/components/SlipPreview.vue';
 import router from '@/router';
 import {
   Users,
@@ -19,11 +23,13 @@ import {
   ChevronDown,
   UserCheck,
 } from 'lucide-vue-next';
-import { generateReference, generateQRCode, getOfficeName, formatDateForSlip, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault, formatReceivedDate, numberToWords } from '@/services/slip';
+import { generateReference, getOfficeName, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault } from '@/services/slip';
 
 const route = useRoute();
 const authStore = useAuthStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
+const canVerify = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isVerification) && !licenseStore.isReadOnly);
 
 const declarantId = route.params.id;
 const isLoading = ref(false);
@@ -32,6 +38,8 @@ const declarations = ref([]);
 const verifications = ref([]);
 const organizations = ref([]);
 const showReceiveModal = ref(false);
+const showSlipPreview = ref(false);
+const slipPreviewData = ref(null);
 const receiveForm = ref({
   declarant_id: '',
   organization_id: '',
@@ -81,7 +89,7 @@ async function loadDeclarant() {
     verifications.value = vers;
 
     const orgs = await db.select(
-      `SELECT id, name FROM organizations WHERE deleted_at IS NULL ORDER BY name`
+      `SELECT id, name, category, code, lga FROM organizations WHERE deleted_at IS NULL ORDER BY name`
     );
     organizations.value = orgs;
 
@@ -174,37 +182,72 @@ async function handleReceiveDeclaration() {
     });
 
     showReceiveModal.value = false;
+    toast.success(`Declaration received — Reference: ${referenceNo}`);
     await loadDeclarant();
 
     // Open slip preview
-    const slipData = {
-      slipNumber: referenceNo,
-      referenceNo: referenceNo,
-      dateReceived: receiveForm.value.date_submitted,
-      receivedDate: receivedDate,
-      declarantName: declarant.value?.full_name,
-      staffId: declarant.value?.staff_id || '',
+    slipPreviewData.value = {
+      reference_no: referenceNo,
+      date_submitted: receiveForm.value.date_submitted,
+      received_date: receivedDate,
+      declarant_name: declarant.value?.full_name,
+      staff_id: declarant.value?.staff_id || '',
       rank: declarant.value?.rank || '',
-      gradeLevel: declarant.value?.grade_level || '',
+      grade_level: declarant.value?.grade_level || '',
       organization: declarant.value?.organization_name,
       department: declarant.value?.department || '',
-      declarationType: receiveForm.value.declaration_type,
-      formSerialNumber: receiveForm.value.form_serial_number,
-      nextDueDate,
+      declaration_type: receiveForm.value.declaration_type,
+      form_serial_number: receiveForm.value.form_serial_number,
+      next_due_date: nextDueDate,
       copies: receiveForm.value.copies || 1,
-      receivedBy: authStore.user?.full_name || '',
-      officeName,
-      issuingAuthorityName,
-      issuingAuthorityTitle,
-      signatureImage,
-      printSignatureDefault,
+      received_by_name: authStore.user?.full_name || '',
+      office_name: officeName,
+      issuing_authority_name: issuingAuthorityName,
+      issuing_authority_title: issuingAuthorityTitle,
+      signature_image: signatureImage,
+      print_signature_default: printSignatureDefault,
     };
-
-    // We'll emit an event to show the slip preview
-    window.dispatchEvent(new CustomEvent('show-slip-preview', { detail: slipData }));
+    showSlipPreview.value = true;
   } catch (error) {
     console.error('Failed to receive declaration:', error);
-    alert('Failed to receive declaration: ' + String(error?.message || error));
+    toast.error('Failed to receive declaration: ' + String(error?.message || error));
+  }
+}
+
+async function reprintSlip(decl) {
+  try {
+    const [officeName, issuingAuthorityName, issuingAuthorityTitle, signatureImage, printSignatureDefault] = await Promise.all([
+      getOfficeName(),
+      getIssuingAuthorityName(),
+      getIssuingAuthorityTitle(),
+      getSignatureImage(),
+      getPrintSignatureDefault(),
+    ]);
+    slipPreviewData.value = {
+      reference_no: decl.reference_no || decl.slip_number,
+      date_submitted: decl.date_submitted,
+      received_date: decl.received_date || decl.date_submitted,
+      declarant_name: declarant.value?.full_name,
+      staff_id: declarant.value?.staff_id || '',
+      rank: declarant.value?.rank || '',
+      grade_level: declarant.value?.grade_level || '',
+      organization: declarant.value?.organization_name,
+      department: declarant.value?.department || '',
+      declaration_type: decl.declaration_type,
+      form_serial_number: decl.form_serial_number || '',
+      next_due_date: decl.next_due_date,
+      copies: decl.copies || 1,
+      received_by_name: decl.received_by_name || '',
+      office_name: officeName,
+      issuing_authority_name: issuingAuthorityName,
+      issuing_authority_title: issuingAuthorityTitle,
+      signature_image: signatureImage,
+      print_signature_default: printSignatureDefault,
+    };
+    showSlipPreview.value = true;
+  } catch (error) {
+    console.error('Failed to prepare slip:', error);
+    toast.error('Failed to load slip: ' + String(error?.message || error));
   }
 }
 
@@ -275,12 +318,13 @@ onMounted(() => {
           </div>
         </div>
       </div>
-      <div v-if="declarant && canManage" class="flex items-center gap-2">
-        <button @click="openReceiveModal" class="btn-primary flex items-center gap-2">
+      <div v-if="declarant && (canManage || canVerify)" class="flex items-center gap-2">
+        <button v-if="canManage" @click="openReceiveModal" class="btn-primary flex items-center gap-2">
           <Plus class="w-4 h-4" />
           Receive Declaration
         </button>
         <button
+          v-if="canVerify"
           @click="router.push({ name: 'VerificationDue', query: { declarant: declarant.id } })"
           class="btn-secondary flex items-center gap-2"
           title="Record 4-Year Verification"
@@ -378,7 +422,7 @@ onMounted(() => {
               <td>
                 <button
                   class="btn-ghost p-1.5 text-primary hover:bg-green-50"
-                  @click="$emit('reprint-slip', decl)"
+                  @click="reprintSlip(decl)"
                   title="Reprint Slip"
                 >
                   <Eye class="w-4 h-4" />
@@ -487,5 +531,11 @@ onMounted(() => {
         </button>
       </template>
     </Modal>
+    <!-- Slip Preview Modal -->
+    <SlipPreview
+      v-model="showSlipPreview"
+      :slip-data="slipPreviewData"
+      @printed="audit.printSlip(slipPreviewData?.reference_no || '', slipPreviewData?.reference_no || '', slipPreviewData?.declarant_name || '')"
+    />
   </div>
 </template>

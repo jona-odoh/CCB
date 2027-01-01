@@ -1,9 +1,11 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue';
+import { ref, onMounted, computed, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
+import { toast } from '@/composables/useToast';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -22,6 +24,7 @@ import {
   Mail,
   ChevronDown,
   Download,
+  Upload,
   FileSpreadsheet,
 } from 'lucide-vue-next';
 import { useSettingsStore } from '@/stores/settings';
@@ -30,9 +33,11 @@ import { previewReference } from '@/services/slip';
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
 
 const isLoading = ref(false);
+const loadError = ref('');
 const searchQuery = ref('');
 const typeFilter = ref('');
 const levelFilter = ref('');
@@ -41,9 +46,17 @@ const categoryFilter = ref('');
 const organizations = ref([]);
 const showAddModal = ref(false);
 const showEditModal = ref(false);
+const showImportModal = ref(false);
 const editingOrg = ref(null);
 const showDeleteConfirm = ref(false);
 const orgToDelete = ref(null);
+
+// Excel import state for organizations
+const orgImportFile = ref(null);
+const orgImportPreview = ref([]);
+const orgSkipDuplicates = ref(true);
+const orgImportResults = ref({ success: 0, skipped: 0, errors: [] });
+const showOrgImportResults = ref(false);
 
 const formData = ref({
   name: '',
@@ -88,10 +101,22 @@ const columns = [
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
-const previewRef = computed(async () => {
-  if (!formData.value.category || !formData.value.code) return '';
-  return await previewReference(formData.value.category, formData.value.code, formData.value.lga);
-});
+const previewRef = ref('');
+
+watch(
+  () => [formData.value.category, formData.value.code, formData.value.lga],
+  async ([cat, code, lga]) => {
+    if (!cat || (!code && !(cat === 'LGPO' && lga))) {
+      previewRef.value = '';
+      return;
+    }
+    try {
+      previewRef.value = await previewReference(cat, code, lga);
+    } catch {
+      previewRef.value = '';
+    }
+  }
+);
 
 async function loadOrganizations() {
   isLoading.value = true;
@@ -137,14 +162,136 @@ async function loadOrganizations() {
     organizations.value = rows;
   } catch (error) {
     console.error('Failed to load organizations:', error);
+    loadError.value = String(error?.message || error);
+    toast.error('Failed to load organizations: ' + loadError.value);
   } finally {
     isLoading.value = false;
   }
 }
 
+function downloadOrgTemplate() {
+  const headers = ['Name', 'Short Name', 'Type', 'Level', 'Category', 'Code', 'LGA', 'Address', 'Head Name', 'Head Phone', 'Desk Officer', 'Desk Officer Phone', 'Desk Officer Email', 'Staff Strength'];
+  const sample = ['Ministry of Health', 'MoH', 'Ministry', 'State', 'SPO', 'MOH', 'Lafia', 'Secretariat Road', 'Dr. A. Bello', '08012345678', 'Mrs. M. Musa', '08087654321', 'desk@moh.gov.ng', 120];
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([headers, sample]);
+  XLSX.utils.book_append_sheet(wb, ws, 'Organizations Template');
+  XLSX.writeFile(wb, 'Organizations_Import_Template.xlsx');
+}
+
+function handleOrgFileSelect(event) {
+  const input = event.target;
+  if (input.files && input.files[0]) {
+    orgImportFile.value = input.files[0];
+    previewOrgImport();
+  }
+}
+
+async function previewOrgImport() {
+  if (!orgImportFile.value) return;
+  try {
+    const data = await orgImportFile.value.arrayBuffer();
+    const workbook = XLSX.read(data, { type: 'array' });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    orgImportPreview.value = json.slice(0, 20).map((row, idx) => ({
+      rowNum: idx + 2,
+      name: String(row['Name'] || row['name'] || '').trim(),
+      short_name: String(row['Short Name'] || row['short_name'] || '').trim(),
+      type: String(row['Type'] || row['type'] || 'Ministry').trim(),
+      level: String(row['Level'] || row['level'] || 'State').trim(),
+      category: String(row['Category'] || row['category'] || '').trim().toUpperCase(),
+      code: String(row['Code'] || row['code'] || '').trim().toUpperCase().replace(/[\s/]/g, ''),
+      lga: String(row['LGA'] || row['lga'] || '').trim(),
+      staff_strength: parseInt(row['Staff Strength'] || row['staff_strength'] || 0, 10) || 0,
+    }));
+  } catch (error) {
+    console.error('Org import preview failed:', error);
+    toast.error('Failed to read Excel file: ' + String(error?.message || error));
+  }
+}
+
+async function executeOrgImport() {
+  if (!orgImportFile.value) return;
+  orgImportResults.value = { success: 0, skipped: 0, errors: [] };
+  try {
+    const data = await orgImportFile.value.arrayBuffer();
+    const workbook = XLSX.read(data, { type: 'array' });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const json = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    const now = db.nowISO();
+
+    for (let i = 0; i < json.length; i++) {
+      const rowNum = i + 2;
+      const row = json[i];
+      const name = String(row['Name'] || row['name'] || '').trim();
+      const shortName = String(row['Short Name'] || row['short_name'] || '').trim();
+      const typeRaw = String(row['Type'] || row['type'] || 'Ministry').trim();
+      const type = orgTypes.includes(typeRaw) ? typeRaw : 'Other';
+      const levelRaw = String(row['Level'] || row['level'] || 'State').trim();
+      const level = orgLevels.includes(levelRaw) ? levelRaw : 'State';
+      const category = String(row['Category'] || row['category'] || '').trim().toUpperCase();
+      const code = String(row['Code'] || row['code'] || '').trim().toUpperCase().replace(/[\s/]/g, '');
+      const lga = String(row['LGA'] || row['lga'] || '').trim();
+      const address = String(row['Address'] || row['address'] || '').trim();
+      const headName = String(row['Head Name'] || row['head_name'] || '').trim();
+      const headPhone = String(row['Head Phone'] || row['head_phone'] || '').trim();
+      const deskName = String(row['Desk Officer'] || row['desk_officer_name'] || '').trim();
+      const deskPhone = String(row['Desk Officer Phone'] || row['desk_officer_phone'] || '').trim();
+      const deskEmail = String(row['Desk Officer Email'] || row['desk_officer_email'] || '').trim();
+      const staffStrength = parseInt(row['Staff Strength'] || row['staff_strength'] || 0, 10) || 0;
+
+      if (!name) {
+        orgImportResults.value.errors.push(`Row ${rowNum}: Missing organization Name`);
+        continue;
+      }
+      if (category && !categories.includes(category)) {
+        orgImportResults.value.errors.push(`Row ${rowNum}: Invalid Category "${category}" (must be LGPO, SPO, or FPO)`);
+        continue;
+      }
+      if (category === 'LGPO' && !lga && !code) {
+        orgImportResults.value.errors.push(`Row ${rowNum}: LGA or Code required for LGPO`);
+        continue;
+      }
+
+      if (orgSkipDuplicates.value) {
+        const existing = await db.selectOne(
+          `SELECT id FROM organizations WHERE LOWER(name) = LOWER(?) AND deleted_at IS NULL`,
+          [name]
+        );
+        if (existing) {
+          orgImportResults.value.skipped++;
+          orgImportResults.value.errors.push(`Row ${rowNum}: Skipped duplicate organization "${name}"`);
+          continue;
+        }
+      }
+
+      const id = db.generateId();
+      await db.execute(
+        `INSERT INTO organizations (
+          id, name, short_name, type, level, lga, address,
+          head_name, head_phone, desk_officer_name, desk_officer_phone,
+          desk_officer_email, staff_strength, notes, category, code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [id, name, shortName, type, level, lga, address, headName, headPhone, deskName, deskPhone, deskEmail, staffStrength, `Imported on ${now}`, category || null, code || null, now, now]
+      );
+      orgImportResults.value.success++;
+    }
+
+    await audit.import('organization', orgImportResults.value.success, { skipped: orgImportResults.value.skipped });
+    toast.success(`Imported ${orgImportResults.value.success} organizations (${orgImportResults.value.skipped} skipped)`);
+    showOrgImportResults.value = true;
+    orgImportFile.value = null;
+    orgImportPreview.value = [];
+    await loadOrganizations();
+  } catch (error) {
+    console.error('Org import failed:', error);
+    toast.error('Import failed: ' + String(error?.message || error));
+  }
+}
+
 function exportOrganizations() {
   if (organizations.value.length === 0) {
-    alert('No organizations to export');
+    toast.warning('No organizations to export');
     return;
   }
 
@@ -273,11 +420,12 @@ async function handleSubmit() {
 
     showAddModal.value = false;
     showEditModal.value = false;
+    toast.success(isEdit ? 'Organization updated successfully' : 'Organization created successfully');
     resetForm();
     await loadOrganizations();
   } catch (error) {
     console.error('Failed to save organization:', error);
-    alert('Failed to save organization. Please try again.');
+    toast.error('Failed to save organization: ' + String(error?.message || error));
   }
 }
 
@@ -298,10 +446,11 @@ async function handleDelete() {
     await audit.delete('organization', orgToDelete.value);
     showDeleteConfirm.value = false;
     orgToDelete.value = null;
+    toast.success('Organization deleted');
     await loadOrganizations();
   } catch (error) {
     console.error('Failed to delete organization:', error);
-    alert('Failed to delete organization.');
+    toast.error('Failed to delete organization: ' + String(error?.message || error));
   }
 }
 
@@ -329,6 +478,10 @@ onMounted(() => {
         <p class="text-text-secondary mt-1">Manage Ministries, Departments, and Agencies</p>
       </div>
       <div class="flex flex-wrap gap-2">
+        <button v-if="canManage" @click="showImportModal = true" class="btn-secondary flex items-center gap-2">
+          <Upload class="w-4 h-4" />
+          Import Excel
+        </button>
         <button @click="exportOrganizations" class="btn-secondary flex items-center gap-2">
           <Download class="w-4 h-4" />
           Export to Excel
@@ -568,6 +721,23 @@ onMounted(() => {
             </select>
           </div>
           <div>
+            <label class="label-field">Category *</label>
+            <select v-model="formData.category" class="input-field" required>
+              <option value="">Select Category</option>
+              <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="label-field">Code *</label>
+            <input
+              v-model="formData.code"
+              type="text"
+              class="input-field"
+              required
+              @input="formData.code = formData.code.toUpperCase().replace(/[\s\/]/g, '')"
+            />
+          </div>
+          <div>
             <label class="label-field">LGA</label>
             <input v-model="formData.lga" type="text" class="input-field" />
           </div>
@@ -628,6 +798,73 @@ onMounted(() => {
       <template #footer>
         <button @click="showDeleteConfirm = false" class="btn-secondary">Cancel</button>
         <button @click="handleDelete" class="btn-danger">Delete</button>
+      </template>
+    </Modal>
+
+    <!-- Import Organizations Excel Modal -->
+    <Modal v-model="showImportModal" title="Import Organizations from Excel" size="lg">
+      <div class="space-y-4">
+        <div class="flex items-center justify-between p-3 bg-blue-50 border border-blue-200 rounded-lg">
+          <p class="text-sm text-blue-800">Download the Excel template to see the required columns.</p>
+          <button type="button" @click="downloadOrgTemplate" class="btn-secondary text-sm flex items-center gap-1">
+            <Download class="w-4 h-4" />
+            Download Template
+          </button>
+        </div>
+
+        <div>
+          <label class="label-field">Select Excel File (.xlsx / .xls)</label>
+          <input type="file" accept=".xlsx,.xls,.csv" @change="handleOrgFileSelect" class="input-field" />
+        </div>
+
+        <label class="flex items-center gap-2 text-sm text-text-primary cursor-pointer">
+          <input type="checkbox" v-model="orgSkipDuplicates" class="w-4 h-4 rounded border-border text-primary" />
+          Skip duplicate organizations (matching existing Name)
+        </label>
+
+        <div v-if="orgImportPreview.length > 0" class="overflow-x-auto max-h-60 border border-border rounded-lg">
+          <table class="table text-xs">
+            <thead>
+              <tr>
+                <th>Row</th>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Code</th>
+                <th>LGA</th>
+                <th>Staff</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in orgImportPreview" :key="r.rowNum">
+                <td>{{ r.rowNum }}</td>
+                <td>{{ r.name || '—' }}</td>
+                <td>{{ r.category || '—' }}</td>
+                <td>{{ r.code || '—' }}</td>
+                <td>{{ r.lga || '—' }}</td>
+                <td>{{ r.staff_strength }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div v-if="showOrgImportResults" class="p-3 rounded-lg bg-gray-50 border border-border space-y-2 text-sm">
+          <p class="font-medium text-text-primary">
+            Import Summary: <span class="text-green-700">{{ orgImportResults.success }} imported</span>,
+            <span class="text-amber-700">{{ orgImportResults.skipped }} skipped</span>,
+            <span class="text-red-700">{{ orgImportResults.errors.length }} notices/errors</span>
+          </p>
+          <ul v-if="orgImportResults.errors.length" class="max-h-32 overflow-y-auto text-xs text-red-700 list-disc list-inside space-y-0.5">
+            <li v-for="(err, idx) in orgImportResults.errors" :key="idx">{{ err }}</li>
+          </ul>
+        </div>
+      </div>
+
+      <template #footer>
+        <button type="button" @click="showImportModal = false; showOrgImportResults = false" class="btn-secondary">Close</button>
+        <button type="button" @click="executeOrgImport" :disabled="!orgImportFile" class="btn-primary flex items-center gap-2">
+          <Upload class="w-4 h-4" />
+          Import Organizations
+        </button>
       </template>
     </Modal>
   </div>
