@@ -20,8 +20,8 @@ export async function generateSlipNumber() {
 
   // Increment next_slip_number
   await db.execute(
-    `UPDATE settings SET value = ?, updated_at = ? WHERE key = 'next_slip_number'`,
-    [(nextNumber + 1).toString(), db.nowISO()]
+    `UPDATE settings SET value = ? WHERE key = 'next_slip_number'`,
+    [(nextNumber + 1).toString()]
   );
 
   return slipNumber;

@@ -96,16 +96,16 @@ async function handleSetup() {
   try {
     // Save to settings table
     await db.execute(
-      `UPDATE settings SET value = ?, updated_at = ? WHERE key = 'state_name'`,
-      [formData.value.state_name, db.nowISO()]
+      `UPDATE settings SET value = ? WHERE key = 'state_name'`,
+      [formData.value.state_name]
     );
     await db.execute(
-      `UPDATE settings SET value = ?, updated_at = ? WHERE key = 'office_name'`,
-      [formData.value.office_name, db.nowISO()]
+      `UPDATE settings SET value = ? WHERE key = 'office_name'`,
+      [formData.value.office_name]
     );
     await db.execute(
-      `UPDATE settings SET value = ?, updated_at = ? WHERE key = 'slip_prefix'`,
-      [formData.value.slip_prefix, db.nowISO()]
+      `UPDATE settings SET value = ? WHERE key = 'slip_prefix'`,
+      [formData.value.slip_prefix]
     );
 
     // Reload settings store
@@ -119,7 +119,7 @@ async function handleSetup() {
     }, 1500);
   } catch (err) {
     console.error('Setup failed:', err);
-    error.value = 'Failed to save settings. Please try again.';
+    error.value = 'Failed to save settings: ' + String(err?.message || err);
   } finally {
     isLoading.value = false;
   }

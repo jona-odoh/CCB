@@ -129,8 +129,8 @@ export const useAuthStore = defineStore('auth', () => {
 
     // Update settings flag
     await db.execute(
-      `UPDATE settings SET value = '0', updated_at = ? WHERE key = 'must_change_password'`,
-      [db.nowISO()]
+      `UPDATE settings SET value = '0' WHERE key = 'must_change_password'`,
+      []
     );
 
     return { success: true };
