@@ -18,6 +18,7 @@ import {
   Edit,
   ChevronDown,
 } from 'lucide-vue-next';
+import { generateReference, generateQRCode, getOfficeName, formatDateForSlip, formatDeclarationType } from '@/services/slip';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -100,13 +101,17 @@ function openReceiveModal() {
 }
 
 async function handleReceiveDeclaration() {
-  const slipService = await import('@/services/slip');
-  const slipNumber = await slipService.generateSlipNumber();
-  const officeName = await slipService.getOfficeName();
+  const declarantOrg = organizations.value.find(o => o.id === receiveForm.value.organization_id);
+  const referenceNo = await generateReference(
+    { id: globalThis.crypto.randomUUID() }, // temp declaration object
+    declarant.value,
+    declarantOrg
+  );
+  const officeName = await getOfficeName();
 
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const nextDueDate = receiveForm.value.declaration_type !== 'exit'
-    ? slipService.addYears(receiveForm.value.date_submitted, 4)
+    ? db.addYears(receiveForm.value.date_submitted, 4)
     : null;
 
   const declarationId = globalThis.crypto.randomUUID();
@@ -116,16 +121,17 @@ async function handleReceiveDeclaration() {
       {
         sql: `INSERT INTO declarations (
           id, declarant_id, organization_id, declaration_type, form_serial_number,
-          slip_number, date_issued, date_submitted, received_by_user_id, received_by_name,
+          slip_number, reference_no, date_issued, date_submitted, received_by_user_id, received_by_name,
           verification_status, next_due_date, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
         params: [
           declarationId,
           receiveForm.value.declarant_id,
           receiveForm.value.organization_id,
           receiveForm.value.declaration_type,
           receiveForm.value.form_serial_number,
-          slipNumber,
+          referenceNo, // slip_number = reference_no for new format
+          referenceNo,
           receiveForm.value.date_issued,
           receiveForm.value.date_submitted,
           authStore.user?.id,
@@ -143,7 +149,7 @@ async function handleReceiveDeclaration() {
     ]);
 
     await audit.create('declaration', declarationId, {
-      slipNumber,
+      slipNumber: referenceNo,
       declarantName: declarant.value?.full_name,
       declarationType: receiveForm.value.declaration_type,
     });
@@ -153,7 +159,8 @@ async function handleReceiveDeclaration() {
 
     // Open slip preview
     const slipData = {
-      slipNumber,
+      slipNumber: referenceNo,
+      referenceNo: referenceNo,
       dateReceived: receiveForm.value.date_submitted,
       declarantName: declarant.value?.full_name,
       staffId: declarant.value?.staff_id || '',
@@ -202,15 +209,6 @@ function getVerificationStatusClass(status) {
     case 'verified': return 'bg-status-verified-bg text-status-verified-text';
     case 'queried': return 'bg-status-queried-bg text-status-queried-text';
     default: return 'bg-status-overdue-bg text-status-overdue-text';
-  }
-}
-
-function formatDeclarationType(type) {
-  switch (type) {
-    case 'entry': return 'Entry (4 Years)';
-    case 'periodic': return 'Periodic (4 Years)';
-    case 'exit': return 'Exit';
-    default: return type;
   }
 }
 

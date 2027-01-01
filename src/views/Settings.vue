@@ -34,7 +34,6 @@ const isLoading = ref(false);
 const officeSettings = ref({
   state_name: '',
   office_name: '',
-  slip_prefix: '',
 });
 
 // User Management
@@ -75,7 +74,6 @@ async function loadData() {
   officeSettings.value = {
     state_name: settingsStore.settings.value.state_name || '',
     office_name: settingsStore.settings.value.office_name || '',
-    slip_prefix: settingsStore.settings.value.slip_prefix || '',
   };
   await loadUsers();
 }
@@ -97,7 +95,6 @@ async function saveOfficeSettings() {
     const success = await settingsStore.updateMultiple({
       state_name: officeSettings.value.state_name,
       office_name: officeSettings.value.office_name,
-      slip_prefix: officeSettings.value.slip_prefix,
     });
     if (success) {
       await audit.update('settings', 'office', officeSettings.value);
@@ -370,11 +367,6 @@ onMounted(() => {
           <div>
             <label class="label-field">Office Name *</label>
             <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Lagos State Office" />
-          </div>
-          <div>
-            <label class="label-field">Slip Prefix *</label>
-            <input v-model="officeSettings.slip_prefix" type="text" class="input-field" required placeholder="e.g. CCB/LAG" />
-            <p class="text-xs text-text-secondary mt-1">Format: PREFIX/YEAR/NUMBER (e.g. CCB/LAG/2027/000001)</p>
           </div>
 
           <div class="flex justify-end pt-4 border-t border-border">

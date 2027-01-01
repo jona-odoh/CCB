@@ -21,9 +21,11 @@ import {
   ChevronDown,
   AlertTriangle,
 } from 'lucide-vue-next';
+import { useSettingsStore } from '@/stores/settings';
 
 const router = useRouter();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
 const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
 
 const isLoading = ref(false);
@@ -55,6 +57,8 @@ const formData = ref({
   date_due_for_declaration: '',
   declaration_cycle_year: new Date().getFullYear(),
   notes: '',
+  category: '',
+  lga: '',
 });
 
 const importFile = ref(null);
@@ -73,6 +77,13 @@ const columns = [
   { key: 'status', label: 'Status', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
 ];
+
+function updateCategoryFromOrg() {
+  const org = organizations.value.find(o => o.id === formData.value.organization_id);
+  if (org) {
+    formData.value.category = org.category || '';
+  }
+}
 
 async function loadData() {
   isLoading.value = true;
@@ -149,6 +160,8 @@ function openEditModal(decl) {
     date_due_for_declaration: decl.date_due_for_declaration || '',
     declaration_cycle_year: decl.declaration_cycle_year || new Date().getFullYear(),
     notes: decl.notes || '',
+    category: decl.category || '',
+    lga: decl.lga || '',
   };
   showEditModal.value = true;
 }
@@ -167,6 +180,8 @@ function resetForm() {
     date_due_for_declaration: '',
     declaration_cycle_year: new Date().getFullYear(),
     notes: '',
+    category: '',
+    lga: '',
   };
   editingDeclarant.value = null;
 }
@@ -187,7 +202,7 @@ async function handleSubmit() {
         `UPDATE declarants SET
           organization_id = ?, full_name = ?, staff_id = ?, rank = ?, grade_level = ?,
           department = ?, phone = ?, email = ?, date_of_assumption = ?,
-          date_due_for_declaration = ?, declaration_cycle_year = ?, notes = ?, updated_at = ?
+          date_due_for_declaration = ?, declaration_cycle_year = ?, notes = ?, category = ?, lga = ?, updated_at = ?
         WHERE id = ?`,
         [
           formData.value.organization_id,
@@ -202,6 +217,8 @@ async function handleSubmit() {
           formData.value.date_due_for_declaration,
           formData.value.declaration_cycle_year,
           formData.value.notes,
+          formData.value.category,
+          formData.value.lga,
           now,
           editingDeclarant.value.id,
         ]
@@ -213,8 +230,8 @@ async function handleSubmit() {
         `INSERT INTO declarants (
           id, organization_id, full_name, staff_id, rank, grade_level,
           department, phone, email, date_of_assumption, date_due_for_declaration,
-          declaration_cycle_year, status, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?)`,
+          declaration_cycle_year, status, notes, category, lga, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?)`,
         [
           id,
           formData.value.organization_id,
@@ -229,6 +246,8 @@ async function handleSubmit() {
           formData.value.date_due_for_declaration,
           formData.value.declaration_cycle_year,
           formData.value.notes,
+          formData.value.category,
+          formData.value.lga,
           now,
           now,
         ]

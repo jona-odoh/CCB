@@ -33,6 +33,7 @@ const showSlipPreview = ref(false);
 const reprintSlipNumber = ref('');
 
 const columns = [
+  { key: 'reference_no', label: 'Reference No', sortable: true },
   { key: 'slip_number', label: 'Slip Number', sortable: true },
   { key: 'declarant_name', label: 'Declarant', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
@@ -59,8 +60,8 @@ async function loadDeclarations() {
     const params = [];
 
     if (searchQuery.value) {
-      sql += ` AND (d.slip_number LIKE ? OR dec.full_name LIKE ?)`;
-      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`);
+      sql += ` AND (d.slip_number LIKE ? OR d.reference_no LIKE ? OR dec.full_name LIKE ?)`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
     }
     if (typeFilter.value) {
       sql += ` AND d.declaration_type = ?`;
@@ -182,7 +183,7 @@ onMounted(async () => {
             v-model="searchQuery"
             @keyup.enter="loadDeclarations"
             type="text"
-            placeholder="Search by slip number, declarant name..."
+            placeholder="Search by reference no, slip number, declarant name..."
             class="input-field pl-10"
           />
         </div>

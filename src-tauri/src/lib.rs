@@ -14,6 +14,12 @@ pub fn run() {
             description: "init_schema",
             sql: include_str!("../migrations/001_init.sql"),
             kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "reference_sequences_and_categories",
+            sql: include_str!("../migrations/002_reference.sql"),
+            kind: MigrationKind::Up,
         }
     ];
 

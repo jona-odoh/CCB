@@ -56,7 +56,6 @@ const formData = ref({
   state_code: '',
   state_name: '',
   office_name: '',
-  slip_prefix: '',
 });
 
 const showPasswordNote = ref(false);
@@ -66,7 +65,6 @@ function autoFillFromState() {
   if (!selectedState) {
     formData.value.state_name = '';
     formData.value.office_name = '';
-    formData.value.slip_prefix = '';
     return;
   }
 
@@ -74,10 +72,8 @@ function autoFillFromState() {
   
   if (selectedState.code === 'FC') {
     formData.value.office_name = 'Code of Conduct Bureau, FCT Office';
-    formData.value.slip_prefix = 'CCB/FCT';
   } else {
     formData.value.office_name = `Code of Conduct Bureau, ${selectedState.name} State Office`;
-    formData.value.slip_prefix = `CCB/${selectedState.code.toUpperCase()}`;
   }
 }
 
@@ -87,7 +83,7 @@ async function handleSetup() {
   isLoading.value = true;
 
   // Validate required fields
-  if (!formData.value.state_code || !formData.value.state_name || !formData.value.office_name || !formData.value.slip_prefix) {
+  if (!formData.value.state_code || !formData.value.state_name || !formData.value.office_name) {
     error.value = 'Please fill in all required fields';
     isLoading.value = false;
     return;
@@ -102,10 +98,6 @@ async function handleSetup() {
     await db.execute(
       `UPDATE settings SET value = ? WHERE key = 'office_name'`,
       [formData.value.office_name]
-    );
-    await db.execute(
-      `UPDATE settings SET value = ? WHERE key = 'slip_prefix'`,
-      [formData.value.slip_prefix]
     );
 
     // Reload settings store
@@ -235,19 +227,6 @@ onMounted(async () => {
               placeholder="e.g. Code of Conduct Bureau, Lagos State Office"
             />
             <p class="text-xs text-text-secondary mt-1">Editable — appears on acknowledgement slips and reports</p>
-          </div>
-
-          <!-- Slip Prefix (auto-generated, editable) -->
-          <div>
-            <label class="label-field">Slip Prefix *</label>
-            <input
-              v-model="formData.slip_prefix"
-              type="text"
-              class="input-field"
-              required
-              placeholder="e.g. CCB/LAG"
-            />
-            <p class="text-xs text-text-secondary mt-1">Format: PREFIX/YEAR/NUMBER (e.g. CCB/LAG/2027/000001). Editable.</p>
           </div>
 
           <!-- Submit Button -->

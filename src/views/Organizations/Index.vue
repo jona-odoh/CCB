@@ -21,9 +21,12 @@ import {
   Mail,
   ChevronDown,
 } from 'lucide-vue-next';
+import { useSettingsStore } from '@/stores/settings';
+import { previewReference } from '@/services/slip';
 
 const router = useRouter();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
 const canManage = computed(() => authStore.isAdmin || authStore.isDirector);
 
 const isLoading = ref(false);
@@ -51,11 +54,14 @@ const formData = ref({
   desk_officer_email: '',
   staff_strength: 0,
   notes: '',
+  category: '',
+  code: '',
 });
 
 const orgTypes = ['Ministry', 'Agency', 'Parastatal', 'LGA', 'School', 'Judiciary', 'Legislature', 'Other'];
 const orgLevels = ['Federal', 'State', 'LGA'];
 
+const categories = ['LGPO', 'SPO', 'FPO'];
 const columns = [
   { key: 'name', label: 'Name', sortable: true },
   { key: 'type', label: 'Type', sortable: true },
@@ -134,6 +140,8 @@ function resetForm() {
     desk_officer_email: '',
     staff_strength: 0,
     notes: '',
+    category: '',
+    code: '',
   };
   editingOrg.value = null;
 }
@@ -148,7 +156,7 @@ async function handleSubmit() {
         `UPDATE organizations SET
           name = ?, short_name = ?, type = ?, level = ?, lga = ?, address = ?,
           head_name = ?, head_phone = ?, desk_officer_name = ?, desk_officer_phone = ?,
-          desk_officer_email = ?, staff_strength = ?, notes = ?, updated_at = ?
+          desk_officer_email = ?, staff_strength = ?, notes = ?, category = ?, code = ?, updated_at = ?
         WHERE id = ?`,
         [
           formData.value.name,
@@ -164,6 +172,8 @@ async function handleSubmit() {
           formData.value.desk_officer_email,
           formData.value.staff_strength,
           formData.value.notes,
+          formData.value.category,
+          formData.value.code,
           now,
           editingOrg.value.id,
         ]
@@ -175,8 +185,8 @@ async function handleSubmit() {
         `INSERT INTO organizations (
           id, name, short_name, type, level, lga, address,
           head_name, head_phone, desk_officer_name, desk_officer_phone,
-          desk_officer_email, staff_strength, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          desk_officer_email, staff_strength, notes, category, code, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id,
           formData.value.name,
@@ -192,6 +202,8 @@ async function handleSubmit() {
           formData.value.desk_officer_email,
           formData.value.staff_strength,
           formData.value.notes,
+          formData.value.category,
+          formData.value.code,
           now,
           now,
         ]
@@ -373,6 +385,34 @@ onMounted(() => {
             <select v-model="formData.level" class="input-field" required>
               <option v-for="l in orgLevels" :key="l" :value="l">{{ l }}</option>
             </select>
+          </div>
+          <div>
+            <label class="label-field">Category *</label>
+            <select v-model="formData.category" class="input-field" required>
+              <option value="">Select Category</option>
+              <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
+            </select>
+          </div>
+          <div>
+            <label class="label-field">Code *</label>
+            <input
+              v-model="formData.code"
+              type="text"
+              class="input-field"
+              required
+              placeholder="e.g. MOH, LAFIA, FMC"
+              @input="formData.code = formData.code.toUpperCase().replace(/[\s\/]/g, '')"
+            />
+            <p class="text-xs text-text-secondary mt-1">Auto-uppercase, no spaces/slashes. For LGPO: use LGA name (e.g. LAFIA). For SPO/FPO: use MDA code (e.g. MOH).</p>
+          </div>
+          <div class="md:col-span-2">
+            <label class="label-field">Reference Preview</label>
+            <div class="input-field bg-gray-50 font-mono text-sm" v-if="formData.category && formData.code">
+              {{ previewRef }}
+            </div>
+            <div class="input-field bg-gray-50 text-sm text-text-secondary" v-else>
+              Select category and enter code to preview reference format
+            </div>
           </div>
           <div>
             <label class="label-field">LGA</label>
