@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import { toast } from '@/composables/useToast';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import { useSettingsStore } from '@/stores/settings';
 import {
   Users,
@@ -151,7 +152,7 @@ function viewDeclarant(declarantId) {
   router.push(`/declarants/${declarantId}`);
 }
 
-function exportDefaulters() {
+async function exportDefaulters() {
   if (defaulters.value.length === 0) {
     toast.warning('No defaulters to export');
     return;
@@ -194,7 +195,7 @@ function exportDefaulters() {
   const summaryWs = XLSX.utils.json_to_sheet(summaryData);
   XLSX.utils.book_append_sheet(wb, summaryWs, 'Summary');
 
-  XLSX.writeFile(wb, `Defaulters_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Defaulters_List_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function printDefaultersList() {

@@ -3,9 +3,19 @@ import { ref } from 'vue';
 const toasts = ref([]);
 let nextId = 1;
 
-function addToast(type, message, duration = 4500) {
+function addToast(type, message, optionsOrDuration = 4500) {
   const id = nextId++;
-  toasts.value.push({ id, type, message });
+  const opts = typeof optionsOrDuration === 'object' && optionsOrDuration !== null
+    ? optionsOrDuration
+    : { duration: optionsOrDuration };
+  const duration = opts.duration !== undefined ? opts.duration : 4500;
+  toasts.value.push({
+    id,
+    type,
+    message,
+    actionLabel: opts.actionLabel || '',
+    onAction: opts.onAction || null,
+  });
   if (duration > 0) {
     setTimeout(() => removeToast(id), duration);
   }
@@ -18,10 +28,10 @@ function removeToast(id) {
 }
 
 export const toast = {
-  success: (msg, duration = 4000) => addToast('success', msg, duration),
-  error: (msg, duration = 6000) => addToast('error', msg, duration),
-  warning: (msg, duration = 5000) => addToast('warning', msg, duration),
-  info: (msg, duration = 4000) => addToast('info', msg, duration),
+  success: (msg, opts = 4000) => addToast('success', msg, opts),
+  error: (msg, opts = 6000) => addToast('error', msg, opts),
+  warning: (msg, opts = 5000) => addToast('warning', msg, opts),
+  info: (msg, opts = 4000) => addToast('info', msg, opts),
   remove: removeToast,
 };
 

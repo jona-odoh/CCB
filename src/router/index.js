@@ -100,6 +100,12 @@ const router = createRouter({
       meta: { requiresAuth: true },
     },
     {
+      path: '/manual',
+      name: 'Manual',
+      component: () => import('@/views/Manual.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
       path: '/settings',
       name: 'Settings',
       component: () => import('@/views/Settings.vue'),

@@ -8,6 +8,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { getStateCode, DEFAULT_SLIP_HEADER } from '@/services/slip';
+import { saveBytesFile } from '@/services/files';
 import { toast } from '@/composables/useToast';
 import * as crypto from 'crypto-js';
 import Modal from '@/components/Modal.vue';
@@ -65,6 +66,16 @@ const issuingSettings = ref({
   print_signature_default: true,
   signaturePreview: '',
 });
+
+// Developer Information (editable by Director only)
+const devInfo = ref({
+  dev_name: '',
+  dev_company: '',
+  dev_phone: '',
+  dev_email: '',
+  dev_website: '',
+});
+const isSavingDevInfo = ref(false);
 
 // User Management
 const users = ref([]);
@@ -163,6 +174,13 @@ async function loadData() {
     signature_image: s.signature_image || '',
     print_signature_default: s.print_signature_default === '1',
     signaturePreview: s.signature_image || '',
+  };
+  devInfo.value = {
+    dev_name: s.dev_name || '',
+    dev_company: s.dev_company || '',
+    dev_phone: s.dev_phone || '',
+    dev_email: s.dev_email || '',
+    dev_website: s.dev_website || '',
   };
   await loadUsers();
   await loadDbInfo();
@@ -357,6 +375,34 @@ async function saveIssuingSettings() {
   }
 }
 
+async function saveDeveloperInfo() {
+  if (!authStore.isDirector) {
+    toast.error('Only the Director can update Developer Information.');
+    return;
+  }
+  isSavingDevInfo.value = true;
+  try {
+    const clean = {
+      dev_name: String(devInfo.value.dev_name || '').trim(),
+      dev_company: String(devInfo.value.dev_company || '').trim(),
+      dev_phone: String(devInfo.value.dev_phone || '').trim(),
+      dev_email: String(devInfo.value.dev_email || '').trim(),
+      dev_website: String(devInfo.value.dev_website || '').trim(),
+    };
+    const ok = await settingsStore.updateMultiple(clean);
+    if (ok) {
+      await audit.update('settings', 'developer_info', clean);
+      toast.success('Developer information saved');
+    } else {
+      toast.error('Failed to save developer information');
+    }
+  } catch (err) {
+    toast.error('Failed to save developer information: ' + String(err?.message || err));
+  } finally {
+    isSavingDevInfo.value = false;
+  }
+}
+
 function handleSignatureUpload(event) {
   const file = event.target.files[0];
   if (!file) return;
@@ -391,9 +437,12 @@ function handleSignatureUpload(event) {
     
     issuingSettings.value.signature_image = canvas.toDataURL('image/png');
     issuingSettings.value.signaturePreview = issuingSettings.value.signature_image;
-    URL.revokeObjectURL(img.src);
   };
-  img.src = URL.createObjectURL(file);
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    img.src = String(ev.target?.result || '');
+  };
+  reader.readAsDataURL(file);
 }
 
 function removeSignature() {
@@ -561,16 +610,7 @@ async function backupDatabase() {
     }
 
     const result = await invoke('create_database_backup');
-    const bytes = new Uint8Array(result.bytes);
-    const blob = new Blob([bytes], { type: 'application/octet-stream' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = result.filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const saved = await saveBytesFile(result.bytes, result.filename);
 
     const now = db.nowISO();
     await db.execute(
@@ -579,10 +619,9 @@ async function backupDatabase() {
       [now]
     );
     await settingsStore.loadSettings();
-    await audit.create('backup', result.filename, { saved_path: result.saved_path, size_bytes: result.size_bytes });
+    await audit.create('backup', result.filename, { saved_path: saved.saved_path, size_bytes: result.size_bytes });
 
-    backupStatus.value = `Backup saved (${(result.size_bytes / 1024).toFixed(1)} KB): ${result.saved_path}`;
-    toast.success(`Backup created: ${result.filename}`);
+    backupStatus.value = `Backup saved (${(result.size_bytes / 1024).toFixed(1)} KB): ${saved.saved_path}`;
   } catch (error) {
     console.error('Backup failed:', error);
     backupError.value = String(error?.message || error);
@@ -1437,9 +1476,67 @@ onMounted(() => {
               <span class="text-text-secondary">Database</span>
               <span class="font-medium">SQLite (Offline Local)</span>
             </div>
+            <div v-if="dbInfo?.db_path" class="flex justify-between gap-4 py-2 border-b border-border">
+              <span class="text-text-secondary shrink-0">Database Location</span>
+              <span class="font-mono text-xs text-right break-all text-text-primary">{{ dbInfo.db_path }}</span>
+            </div>
             <div class="flex justify-between py-2">
               <span class="text-text-secondary">Build Date</span>
               <span class="font-medium">{{ new Date().toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) }}</span>
+            </div>
+          </div>
+
+          <!-- Developer Information -->
+          <div class="mt-6 pt-6 border-t border-border space-y-4">
+            <div>
+              <h3 class="text-base font-semibold text-text-primary">Developer / Vendor Information</h3>
+              <p class="text-xs text-text-secondary mt-0.5">
+                Contact your software developer/vendor for license activation, annual renewal, permanent license reissue, or PC replacement.
+              </p>
+            </div>
+
+            <form v-if="authStore.isDirector" @submit.prevent="saveDeveloperInfo" class="space-y-3 max-w-xl">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="label-field">Developer Name</label>
+                  <input v-model="devInfo.dev_name" type="text" class="input-field" placeholder="e.g. Software Vendor Name" />
+                </div>
+                <div>
+                  <label class="label-field">Company / Brand</label>
+                  <input v-model="devInfo.dev_company" type="text" class="input-field" placeholder="e.g. Vendor Tech Ltd" />
+                </div>
+                <div>
+                  <label class="label-field">Phone / WhatsApp</label>
+                  <input v-model="devInfo.dev_phone" type="text" class="input-field" placeholder="e.g. +234 800 000 0000" />
+                </div>
+                <div>
+                  <label class="label-field">Email</label>
+                  <input v-model="devInfo.dev_email" type="email" class="input-field" placeholder="e.g. support@vendor.example" />
+                </div>
+                <div class="sm:col-span-2">
+                  <label class="label-field">Website</label>
+                  <input v-model="devInfo.dev_website" type="text" class="input-field" placeholder="e.g. https://vendor.example" />
+                </div>
+              </div>
+              <div class="flex justify-end">
+                <button type="submit" :disabled="isSavingDevInfo" class="btn-primary text-sm flex items-center gap-2">
+                  <Save class="w-4 h-4" />
+                  {{ isSavingDevInfo ? 'Saving...' : 'Save Developer Info' }}
+                </button>
+              </div>
+            </form>
+
+            <div v-else class="p-4 bg-gray-50 rounded-lg text-sm space-y-1.5">
+              <div v-if="devInfo.dev_name || devInfo.dev_company || devInfo.dev_phone || devInfo.dev_email || devInfo.dev_website">
+                <p v-if="devInfo.dev_company" class="font-semibold text-text-primary">{{ devInfo.dev_company }}</p>
+                <p v-if="devInfo.dev_name" class="text-text-secondary">Developer: {{ devInfo.dev_name }}</p>
+                <p v-if="devInfo.dev_phone" class="text-text-secondary">Phone / WhatsApp: {{ devInfo.dev_phone }}</p>
+                <p v-if="devInfo.dev_email" class="text-text-secondary">Email: {{ devInfo.dev_email }}</p>
+                <p v-if="devInfo.dev_website" class="text-text-secondary">Website: {{ devInfo.dev_website }}</p>
+              </div>
+              <p v-else class="text-text-secondary text-xs">
+                Vendor contact details have not been configured yet. Director can add them here.
+              </p>
             </div>
           </div>
 

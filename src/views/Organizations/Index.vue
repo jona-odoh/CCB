@@ -7,6 +7,7 @@ import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
 import * as XLSX from 'xlsx';
+import { saveWorkbook } from '@/services/files';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import {
@@ -170,13 +171,27 @@ async function loadOrganizations() {
   }
 }
 
-function downloadOrgTemplate() {
+async function downloadOrgTemplate() {
   const headers = ['Name', 'Short Name', 'Type', 'Level', 'Category', 'Code', 'LGA', 'Address', 'Head Name', 'Head Phone', 'Desk Officer', 'Desk Officer Phone', 'Desk Officer Email', 'Staff Strength'];
   const sample = ['Ministry of Health', 'MoH', 'Ministry', 'State', 'SPO', 'MOH', 'Lafia', 'Secretariat Road', 'Dr. A. Bello', '08012345678', 'Mrs. M. Musa', '08087654321', 'desk@moh.gov.ng', 120];
+  const instructions = [
+    ['CCB Organizations Import Instructions'],
+    ['Column', 'Required', 'Format / Notes'],
+    ['Name', 'Yes', 'Full official name of MDA or Local Government'],
+    ['Short Name', 'Optional', 'Common abbreviation'],
+    ['Type', 'Yes', 'Ministry, Agency, Parastatal, LGA, School, Judiciary, Legislature, or Other'],
+    ['Level', 'Yes', 'Federal, State, or LGA'],
+    ['Category', 'Yes', 'FPO, SPO, or LGPO'],
+    ['Code', 'Yes', '2-10 uppercase letters/numbers (e.g. MOH, NYSC, LAFIA) — used in Reference No.'],
+    ['LGA', 'For LGPO', 'Local Government Area name'],
+    ['Staff Strength', 'Optional', 'Numeric expected staff count'],
+  ];
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([headers, sample]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Organizations Template');
-  XLSX.writeFile(wb, 'Organizations_Import_Template.xlsx');
+  const wsInst = XLSX.utils.aoa_to_sheet(instructions);
+  XLSX.utils.book_append_sheet(wb, ws, 'Organizations');
+  XLSX.utils.book_append_sheet(wb, wsInst, 'Instructions');
+  await saveWorkbook(wb, 'Organizations_Import_Template.xlsx');
 }
 
 function handleOrgFileSelect(event) {
@@ -290,7 +305,7 @@ async function executeOrgImport() {
   }
 }
 
-function exportOrganizations() {
+async function exportOrganizations() {
   if (organizations.value.length === 0) {
     toast.warning('No organizations to export');
     return;
@@ -319,7 +334,7 @@ function exportOrganizations() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Organizations');
-  XLSX.writeFile(wb, `Organizations_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Organizations_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function openAddModal() {

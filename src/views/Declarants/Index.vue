@@ -8,6 +8,7 @@ import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -60,7 +61,6 @@ const declarantToDelete = ref(null);
 
 const formData = ref({
   organization_id: '',
-  registration_no: '',
   full_name: '',
   staff_id: '',
   rank: '',
@@ -95,11 +95,12 @@ function isValidIsoDate(val) {
 }
 
 const columns = [
-  { key: 'registration_no', label: 'Registration No.', sortable: true },
+  { key: 'latest_reference_no', label: 'Reference No.', sortable: true },
   { key: 'staff_id', label: 'Staff ID', sortable: true },
   { key: 'full_name', label: 'Name', sortable: true },
   { key: 'rank', label: 'Rank', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
+  { key: 'department', label: 'Department', sortable: true },
   { key: 'organization_category', label: 'Category', sortable: true },
   { key: 'effective_lga', label: 'LGA', sortable: true },
   { key: 'phone', label: 'Phone', sortable: false },
@@ -115,7 +116,7 @@ const columns = [
 ];
 
 const defaultVisibleColumnKeys = [
-  'registration_no',
+  'latest_reference_no',
   'full_name',
   'rank',
   'organization_name',
@@ -141,7 +142,7 @@ async function loadData() {
   try {
     // Load organizations for filter and form
     const orgs = await db.select(
-      `SELECT id, name, category, lga FROM organizations WHERE deleted_at IS NULL ORDER BY name`
+      `SELECT id, name, code, category, lga FROM organizations WHERE deleted_at IS NULL ORDER BY name`
     );
     organizations.value = orgs;
 
@@ -162,9 +163,15 @@ async function loadData() {
       SELECT
         d.*,
         o.name as organization_name,
+        o.code as organization_code,
         o.lga as organization_lga,
         o.category as organization_category,
         COALESCE(NULLIF(d.lga, ''), o.lga, '') as effective_lga,
+        (SELECT COALESCE(dec.reference_no, dec.slip_number)
+           FROM declarations dec
+          WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+          ORDER BY dec.date_submitted DESC, dec.created_at DESC
+          LIMIT 1) as latest_reference_no,
         (SELECT strftime('%Y', dec.date_submitted)
            FROM declarations dec
           WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
@@ -200,8 +207,8 @@ async function loadData() {
     const params = [];
 
     if (searchQuery.value) {
-      sql += ` AND (d.full_name LIKE ? OR d.registration_no LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ?)`;
-      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+      sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ? OR EXISTS (SELECT 1 FROM declarations dec_s WHERE dec_s.declarant_id = d.id AND COALESCE(dec_s.is_void, 0) = 0 AND (dec_s.reference_no LIKE ? OR dec_s.slip_number LIKE ?)))`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
     }
     if (orgFilter.value) {
       sql += ` AND d.organization_id = ?`;
@@ -245,7 +252,6 @@ function openEditModal(decl) {
   editingDeclarant.value = decl;
   formData.value = {
     organization_id: decl.organization_id,
-    registration_no: decl.registration_no || '',
     full_name: decl.full_name,
     staff_id: decl.staff_id || '',
     rank: decl.rank || '',
@@ -267,7 +273,6 @@ function openEditModal(decl) {
 function resetForm() {
   formData.value = {
     organization_id: '',
-    registration_no: '',
     full_name: '',
     staff_id: '',
     rank: '',
@@ -288,23 +293,13 @@ function resetForm() {
 }
 
 watch(
-  () => [formData.value.registration_no, formData.value.staff_id, formData.value.full_name, formData.value.organization_id],
-  async ([regNo, staffId, fullName, orgId]) => {
+  () => [formData.value.staff_id, formData.value.full_name, formData.value.organization_id],
+  async ([staffId, fullName, orgId]) => {
     duplicateWarning.value = '';
     if (!showAddModal.value && !showEditModal.value) return;
+    if (!orgId) return;
     try {
       const excludeId = editingDeclarant.value?.id || '';
-      if (regNo && regNo.trim()) {
-        const dupReg = await db.selectOne(
-          `SELECT id, full_name FROM declarants WHERE registration_no = ? AND id != ? AND deleted_at IS NULL`,
-          [regNo.trim(), excludeId]
-        );
-        if (dupReg) {
-          duplicateWarning.value = `Warning: Registration No. "${regNo.trim()}" is already assigned to ${dupReg.full_name}.`;
-          return;
-        }
-      }
-      if (!orgId) return;
       if (staffId && staffId.trim()) {
         const dupStaff = await db.selectOne(
           `SELECT id, full_name FROM declarants WHERE staff_id = ? AND organization_id = ? AND id != ? AND deleted_at IS NULL`,
@@ -340,19 +335,16 @@ async function handleSubmit() {
     return;
   }
 
-  const cleanRegNo = String(formData.value.registration_no || '').trim() || null;
-
   try {
     if (isEdit) {
       await db.execute(
         `UPDATE declarants SET
-          organization_id = ?, registration_no = ?, full_name = ?, staff_id = ?, rank = ?, grade_level = ?,
+          organization_id = ?, full_name = ?, staff_id = ?, rank = ?, grade_level = ?,
           department = ?, phone = ?, email = ?, date_of_assumption = ?,
           date_due_for_declaration = ?, declaration_cycle_year = ?, remarks = ?, notes = ?, category = ?, lga = ?, updated_at = ?
         WHERE id = ?`,
         [
           formData.value.organization_id,
-          cleanRegNo,
           formData.value.full_name,
           formData.value.staff_id,
           formData.value.rank,
@@ -376,14 +368,13 @@ async function handleSubmit() {
       const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO declarants (
-          id, organization_id, registration_no, full_name, staff_id, rank, grade_level,
+          id, organization_id, full_name, staff_id, rank, grade_level,
           department, phone, email, date_of_assumption, date_due_for_declaration,
           declaration_cycle_year, status, remarks, notes, category, lga, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?, ?)`,
         [
           id,
           formData.value.organization_id,
-          cleanRegNo,
           formData.value.full_name,
           formData.value.staff_id,
           formData.value.rank,
@@ -413,7 +404,7 @@ async function handleSubmit() {
   } catch (error) {
     console.error('Failed to save declarant:', error);
     if (error.message?.includes('UNIQUE constraint failed')) {
-      toast.error('A declarant with this Registration No. or Staff ID already exists.');
+      toast.error('A declarant with this Staff ID already exists in this organization.');
     } else {
       toast.error('Failed to save declarant: ' + String(error?.message || error));
     }
@@ -469,16 +460,16 @@ async function previewImport() {
     const json = XLSX.utils.sheet_to_json(worksheet, { defval: '' });
 
     importPreview.value = json.slice(0, 20).map((row) => ({
-      registration_no: String(row['Registration No.'] || row['Registration No'] || row['registration_no'] || '').trim(),
-      full_name: String(row['Full Name'] || row['Name'] || row['full_name'] || '').trim(),
       staff_id: String(row['Staff ID'] || row['staff_id'] || '').trim(),
+      full_name: String(row['Name'] || row['Full Name'] || row['full_name'] || '').trim(),
       rank: String(row['Rank'] || row['rank'] || '').trim(),
-      grade_level: String(row['Grade Level'] || row['grade_level'] || '').trim(),
+      org_code: String(row['Organization Code'] || row['org_code'] || '').trim().toUpperCase(),
+      category: String(row['Category'] || row['category'] || '').trim().toUpperCase(),
+      lga: String(row['LGA'] || row['lga'] || '').trim(),
       department: String(row['Department'] || row['department'] || '').trim(),
       phone: String(row['Phone'] || row['phone'] || '').trim(),
       email: String(row['Email'] || row['email'] || '').trim(),
-      date_of_assumption: String(row['Date of Assumption'] || row['date_of_assumption'] || '').trim(),
-      date_sworn_to_court: String(row['Date Sworn to Court'] || row['date_sworn_to_court'] || '').trim(),
+      date_of_assumption: String(row['Date Assumed Office'] || row['Date of Assumption'] || row['date_of_assumption'] || '').trim(),
       remarks: String(row['Remarks'] || row['remarks'] || '').trim(),
     }));
   } catch (error) {
@@ -488,7 +479,7 @@ async function previewImport() {
 }
 
 async function executeImport() {
-  if (!importFile.value || !importTargetOrg.value) return;
+  if (!importFile.value) return;
 
   importResults.value = { success: 0, skipped: 0, errors: [] };
 
@@ -501,55 +492,49 @@ async function executeImport() {
 
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
     const cycleYear = new Date().getFullYear();
-    const targetOrg = organizations.value.find(o => o.id === importTargetOrg.value);
+    const orgByCode = new Map(organizations.value.map((o) => [String(o.code || '').toUpperCase(), o]));
+    const fallbackOrg = organizations.value.find((o) => o.id === importTargetOrg.value);
 
     for (let i = 0; i < json.length; i++) {
       const rowNum = i + 2;
       const row = json[i];
-      const regNo = String(row['Registration No.'] || row['Registration No'] || row['registration_no'] || '').trim();
-      const fullName = String(row['Full Name'] || row['Name'] || row['full_name'] || '').trim();
       const staffId = String(row['Staff ID'] || row['staff_id'] || '').trim();
+      const fullName = String(row['Name'] || row['Full Name'] || row['full_name'] || '').trim();
       const rank = String(row['Rank'] || row['rank'] || '').trim();
+      const orgCode = String(row['Organization Code'] || row['org_code'] || '').trim().toUpperCase();
+      const rowCategory = String(row['Category'] || row['category'] || '').trim().toUpperCase();
+      const rowLga = String(row['LGA'] || row['lga'] || '').trim();
       const gradeLevel = String(row['Grade Level'] || row['grade_level'] || '').trim();
       const department = String(row['Department'] || row['department'] || '').trim();
       const phone = String(row['Phone'] || row['phone'] || '').trim();
       const email = String(row['Email'] || row['email'] || '').trim();
-      const dateAssumption = String(row['Date of Assumption'] || row['date_of_assumption'] || '').trim();
-      const dateSworn = String(row['Date Sworn to Court'] || row['date_sworn_to_court'] || '').trim();
+      const dateAssumption = String(row['Date Assumed Office'] || row['Date of Assumption'] || row['date_of_assumption'] || '').trim();
       const remarks = String(row['Remarks'] || row['remarks'] || '').trim();
 
+      const resolvedOrg = (orgCode && orgByCode.get(orgCode)) || fallbackOrg;
+
       if (!fullName) {
-        importResults.value.errors.push(`Row ${rowNum}: Missing Full Name`);
+        importResults.value.errors.push(`Row ${rowNum}: Missing Name`);
+        continue;
+      }
+      if (!resolvedOrg) {
+        importResults.value.errors.push(`Row ${rowNum}: Unknown Organization Code "${orgCode || '(blank)'}" and no Target Organization selected`);
+        continue;
+      }
+      if (rowCategory && !['LGPO', 'SPO', 'FPO'].includes(rowCategory)) {
+        importResults.value.errors.push(`Row ${rowNum}: Invalid Category "${rowCategory}" (must be LGPO, SPO, or FPO)`);
         continue;
       }
       if (dateAssumption && !isValidIsoDate(dateAssumption)) {
-        importResults.value.errors.push(`Row ${rowNum}: Invalid Date of Assumption "${dateAssumption}" (expected YYYY-MM-DD)`);
-        continue;
-      }
-      if (dateSworn && !isValidIsoDate(dateSworn)) {
-        importResults.value.errors.push(`Row ${rowNum}: Invalid Date Sworn to Court "${dateSworn}" (expected YYYY-MM-DD)`);
+        importResults.value.errors.push(`Row ${rowNum}: Invalid Date Assumed Office "${dateAssumption}" (expected YYYY-MM-DD)`);
         continue;
       }
 
-      // Check for duplicate registration_no, staff_id, or name in organization
-      if (regNo) {
-        const existingReg = await db.selectOne(
-          `SELECT id FROM declarants WHERE registration_no = ? AND deleted_at IS NULL`,
-          [regNo]
-        );
-        if (existingReg) {
-          if (skipDuplicates.value) {
-            importResults.value.skipped++;
-          }
-          importResults.value.errors.push(`Row ${rowNum}: Duplicate Registration No. "${regNo}" (${fullName})`);
-          continue;
-        }
-      }
       if (skipDuplicates.value) {
         if (staffId) {
           const existing = await db.selectOne(
             `SELECT id FROM declarants WHERE organization_id = ? AND staff_id = ? AND deleted_at IS NULL`,
-            [importTargetOrg.value, staffId]
+            [resolvedOrg.id, staffId]
           );
           if (existing) {
             importResults.value.skipped++;
@@ -559,11 +544,11 @@ async function executeImport() {
         } else {
           const existingName = await db.selectOne(
             `SELECT id FROM declarants WHERE organization_id = ? AND LOWER(full_name) = LOWER(?) AND deleted_at IS NULL`,
-            [importTargetOrg.value, fullName]
+            [resolvedOrg.id, fullName]
           );
           if (existingName) {
             importResults.value.skipped++;
-            importResults.value.errors.push(`Row ${rowNum}: Duplicate Name "${fullName}" in organization`);
+            importResults.value.errors.push(`Row ${rowNum}: Duplicate Name "${fullName}" in ${resolvedOrg.name}`);
             continue;
           }
         }
@@ -572,14 +557,13 @@ async function executeImport() {
       const id = globalThis.crypto.randomUUID();
       await db.execute(
         `INSERT INTO declarants (
-          id, organization_id, registration_no, full_name, staff_id, rank, grade_level,
+          id, organization_id, full_name, staff_id, rank, grade_level,
           department, phone, email, date_of_assumption, declaration_cycle_year, status,
           remarks, notes, category, lga, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'not_submitted', ?, ?, ?, ?, ?, ?)`,
         [
           id,
-          importTargetOrg.value,
-          regNo || null,
+          resolvedOrg.id,
           fullName,
           staffId,
           rank,
@@ -590,9 +574,9 @@ async function executeImport() {
           dateAssumption || null,
           cycleYear,
           remarks || null,
-          `Imported via Excel on ${now}${dateSworn ? ` (Sworn: ${dateSworn})` : ''}`,
-          targetOrg?.category || null,
-          targetOrg?.lga || null,
+          `Imported via Excel on ${now}`,
+          rowCategory || resolvedOrg.category || null,
+          rowLga || resolvedOrg.lga || null,
           now,
           now,
         ]
@@ -601,7 +585,7 @@ async function executeImport() {
     }
 
     await audit.import('declarant', importResults.value.success, {
-      organization_id: importTargetOrg.value,
+      organization_id: importTargetOrg.value || 'from_org_code',
       skipped: importResults.value.skipped,
     });
 
@@ -617,40 +601,57 @@ async function executeImport() {
   }
 }
 
-function downloadTemplate() {
+async function downloadTemplate() {
   const headers = [
-    'Registration No.',
-    'Full Name',
     'Staff ID',
+    'Name',
     'Rank',
-    'Grade Level',
+    'Organization Code',
+    'Category',
+    'LGA',
     'Department',
     'Phone',
     'Email',
-    'Date of Assumption',
-    'Date Sworn to Court',
+    'Date Assumed Office',
     'Remarks',
   ];
   const sample = [
-    'CCB/NAS/0001',
-    'Ibrahim Danladi',
     'STF-1001',
+    'Ibrahim Danladi',
     'Director',
-    'GL 17',
+    'MOH',
+    'SPO',
+    'Lafia',
     'Administration',
     '08031234567',
     'ibrahim@mda.gov.ng',
     '2020-05-15',
-    '2026-01-10',
     'Original affidavit sighted',
+  ];
+  const instructions = [
+    ['CCB Declarants Import Instructions'],
+    ['Column', 'Required', 'Format / Notes'],
+    ['Staff ID', 'Optional', 'Unique within organization (used for duplicate detection)'],
+    ['Name', 'Yes', 'Full name of the public officer'],
+    ['Rank', 'Optional', 'Official rank or designation (e.g. Director, Principal Officer)'],
+    ['Organization Code', 'Optional*', 'Short uppercase MDA code (e.g. MOH, NYSC, LAFIA). If blank, Target Organization selected in modal is used.'],
+    ['Category', 'Optional', 'One of: LGPO, SPO, FPO (defaults to organization category if blank)'],
+    ['LGA', 'Optional', 'Local Government Area (required for LGPO)'],
+    ['Department', 'Optional', 'Department or unit'],
+    ['Phone', 'Optional', 'Phone number'],
+    ['Email', 'Optional', 'Email address'],
+    ['Date Assumed Office', 'Optional', 'YYYY-MM-DD (e.g. 2020-05-15)'],
+    ['Remarks', 'Optional', 'Official remarks displayed in the register'],
   ];
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.aoa_to_sheet([headers, sample]);
-  XLSX.utils.book_append_sheet(wb, ws, 'Declarants Template');
-  XLSX.writeFile(wb, 'Declarants_Import_Template.xlsx');
+  const wsInst = XLSX.utils.aoa_to_sheet(instructions);
+  XLSX.utils.book_append_sheet(wb, ws, 'Declarants');
+  XLSX.utils.book_append_sheet(wb, wsInst, 'Instructions');
+  await saveWorkbook(wb, 'Declarants_Import_Template.xlsx');
 }
 
-function exportDefaulters() {
+async function exportDefaulters() {
   const defaulters = declarants.value.filter(d => d.status === 'not_submitted');
   if (defaulters.length === 0) {
     toast.warning('No defaulters to export');
@@ -658,11 +659,10 @@ function exportDefaulters() {
   }
 
   const data = defaulters.map(d => ({
-    'Registration No.': d.registration_no || '',
+    'Reference No.': d.latest_reference_no || '',
     'Staff ID': d.staff_id || '',
     'Name': d.full_name,
     'Rank': d.rank || '',
-    'Grade Level': d.grade_level || '',
     'Department': d.department || '',
     'Organization': d.organization_name,
     'Category': d.organization_category || '',
@@ -676,21 +676,20 @@ function exportDefaulters() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Defaulters');
-  XLSX.writeFile(wb, `Defaulters_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Defaulters_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-function exportAllDeclarants() {
+async function exportAllDeclarants() {
   if (declarants.value.length === 0) {
     toast.warning('No declarants to export');
     return;
   }
 
   const data = declarants.value.map(d => ({
-    'Registration No.': d.registration_no || '',
+    'Reference No.': d.latest_reference_no || '',
     'Staff ID': d.staff_id || '',
     'Name': d.full_name,
     'Rank': d.rank || '',
-    'Grade Level': d.grade_level || '',
     'Department': d.department || '',
     'Organization': d.organization_name,
     'Category': d.organization_category || '',
@@ -709,16 +708,17 @@ function exportAllDeclarants() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'All Declarants');
-  XLSX.writeFile(wb, `All_Declarants_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `All_Declarants_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function getDeclarantCellText(row, key) {
   switch (key) {
-    case 'registration_no': return row.registration_no || '—';
+    case 'latest_reference_no': return row.latest_reference_no || '—';
     case 'staff_id': return row.staff_id || '—';
     case 'full_name': return row.full_name || '—';
     case 'rank': return row.rank || '—';
     case 'organization_name': return row.organization_name || '—';
+    case 'department': return row.department || '—';
     case 'organization_category': return row.organization_category || '—';
     case 'effective_lga': return row.effective_lga || '—';
     case 'phone': return row.phone || '—';
@@ -846,7 +846,7 @@ onMounted(() => {
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Reg no, name, staff ID..."
+            placeholder="Ref no, name, staff ID..."
             class="input-field pl-10"
           />
         </div>
@@ -895,8 +895,11 @@ onMounted(() => {
         :striped="true"
         @update:visible-columns="visibleTableColumns = $event"
       >
-        <template #registration_no="{ row }">
-          <span class="font-mono text-xs text-primary font-medium">{{ row.registration_no || '—' }}</span>
+        <template #latest_reference_no="{ row }">
+          <span class="font-mono text-xs text-primary font-medium">{{ row.latest_reference_no || '—' }}</span>
+        </template>
+        <template #department="{ row }">
+          <span>{{ row.department || '—' }}</span>
         </template>
         <template #staff_id="{ row }">
           <span class="font-mono text-xs text-text-secondary">{{ row.staff_id || '—' }}</span>
@@ -997,10 +1000,6 @@ onMounted(() => {
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
-            <label class="label-field">Registration No.</label>
-            <input v-model="formData.registration_no" type="text" class="input-field font-mono" placeholder="e.g. CCB/NAS/0001" />
-          </div>
-          <div>
             <label class="label-field">Full Name *</label>
             <input v-model="formData.full_name" type="text" class="input-field" required placeholder="John Doe" />
           </div>
@@ -1082,10 +1081,6 @@ onMounted(() => {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label class="label-field">Registration No.</label>
-            <input v-model="formData.registration_no" type="text" class="input-field font-mono" placeholder="e.g. CCB/NAS/0001" />
-          </div>
           <div>
             <label class="label-field">Full Name *</label>
             <input v-model="formData.full_name" type="text" class="input-field" required />
@@ -1199,21 +1194,21 @@ onMounted(() => {
               <table class="table text-xs">
                 <thead>
                   <tr>
-                    <th>Registration No.</th>
-                    <th>Full Name</th>
                     <th>Staff ID</th>
+                    <th>Name</th>
                     <th>Rank</th>
-                    <th>Date Sworn</th>
+                    <th>Org Code</th>
+                    <th>Department</th>
                     <th>Remarks</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="(row, i) in importPreview" :key="i">
-                    <td>{{ row.registration_no }}</td>
-                    <td>{{ row.full_name }}</td>
                     <td>{{ row.staff_id }}</td>
+                    <td>{{ row.full_name }}</td>
                     <td>{{ row.rank }}</td>
-                    <td>{{ row.date_sworn_to_court }}</td>
+                    <td>{{ row.org_code }}</td>
+                    <td>{{ row.department }}</td>
                     <td>{{ row.remarks }}</td>
                   </tr>
                 </tbody>
@@ -1249,7 +1244,7 @@ onMounted(() => {
         <button
           v-if="!showImportResults"
           @click="executeImport"
-          :disabled="!importFile || !importTargetOrg"
+          :disabled="!importFile"
           class="btn-primary"
         >
           <Upload class="w-4 h-4 mr-1" />

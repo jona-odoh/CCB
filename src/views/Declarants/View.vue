@@ -74,6 +74,11 @@ const receiveForm = ref({
   copies: 1,
 });
 
+const latestActiveRefNo = computed(() => {
+  const active = declarations.value.find((d) => !d.is_void);
+  return active ? (active.reference_no || active.slip_number || '') : '';
+});
+
 const stats = computed(() => {
   if (!declarant.value) return { total: 0, submitted: 0, pending: 0 };
   const total = declarations.value.length;
@@ -422,8 +427,8 @@ onMounted(() => {
             <h1 class="text-2xl font-bold text-text-primary">{{ declarant.full_name }}</h1>
             <p class="text-text-secondary">{{ declarant.organization_name }}</p>
             <div class="flex flex-wrap items-center gap-3 mt-2 text-sm">
-              <span v-if="declarant.registration_no" class="px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-50 text-primary border border-green-200">
-                Reg No: {{ declarant.registration_no }}
+              <span v-if="latestActiveRefNo" class="px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-50 text-primary border border-green-200">
+                Ref No: {{ latestActiveRefNo }}
               </span>
               <span v-if="declarant.staff_id" class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">
                 Staff ID: {{ declarant.staff_id }}
@@ -490,12 +495,14 @@ onMounted(() => {
       </div>
 
       <div class="card p-4">
-        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Department &amp; Remarks</p>
+        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Department</p>
         <p class="text-text-primary mt-2 text-sm">{{ declarant.department || 'Not specified' }}</p>
-        <p v-if="declarant.remarks" class="text-xs text-text-secondary mt-2 border-t border-border pt-2">
-          <span class="font-medium text-text-primary">Remarks:</span> {{ declarant.remarks }}
-        </p>
       </div>
+    </div>
+
+    <div v-if="declarant && declarant.remarks" class="card p-4">
+      <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Remarks</p>
+      <p class="text-sm text-text-primary mt-1.5 whitespace-pre-line">{{ declarant.remarks }}</p>
     </div>
 
     <!-- Declaration History -->

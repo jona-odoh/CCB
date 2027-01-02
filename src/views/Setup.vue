@@ -249,14 +249,6 @@ onMounted(async () => {
             </span>
           </button>
         </form>
-
-        <!-- Note about first login -->
-        <div v-if="!success" class="mt-6 p-4 bg-amber-50 border border-amber-200 rounded-lg">
-          <p class="text-sm text-amber-800">
-            <strong>Note:</strong> First login uses <code class="bg-white px-1 rounded">admin</code> / <code class="bg-white px-1 rounded">admin123</code>.
-            You will be prompted to change your password after first login in Settings → Security.
-          </p>
-        </div>
       </div>
 
       <!-- Footer -->

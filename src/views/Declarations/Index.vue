@@ -10,6 +10,10 @@ import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import SlipPreview from '@/components/SlipPreview.vue';
 import * as slipService from '@/services/slip';
+import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
+import { useSettingsStore } from '@/stores/settings';
+import * as XLSX from 'xlsx';
 import { toast } from '@/composables/useToast';
 import { formatTypeLabel } from '@/utils/labels';
 import {
@@ -17,6 +21,7 @@ import {
   Search,
   Filter,
   Calendar,
+  Download,
   Eye,
   Edit,
   Printer,
@@ -26,6 +31,7 @@ import {
 
 const router = useRouter();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
 const licenseStore = useLicenseStore();
 const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
 const canVoid = computed(() => (authStore.isDirector || authStore.isAdmin) && !licenseStore.isReadOnly);
@@ -258,6 +264,80 @@ function formatDeclarationType(type) {
   }
 }
 
+async function exportDeclarations() {
+  if (declarations.value.length === 0) {
+    toast.warning('No declarations to export');
+    return;
+  }
+  const data = declarations.value.map((d) => ({
+    'Reference No.': d.reference_no || d.slip_number || '',
+    'Declarant': d.declarant_name || '',
+    'Organization': d.organization_name || '',
+    'Type': formatTypeLabel(d.declaration_type),
+    'Date Submitted': d.date_submitted || '',
+    'Date Sworn to Court': d.date_sworn_to_court || '',
+    'Received By': d.received_by_name || '',
+    'Next Due': d.is_void ? 'VOID' : (d.next_due_date || ''),
+    'Status': d.is_void ? `Void (${d.void_reason || ''})` : 'Active',
+  }));
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.json_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb, ws, 'Declarations');
+  await saveWorkbook(wb, `Declarations_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+async function printDeclarationsRegister() {
+  if (declarations.value.length === 0) {
+    toast.warning('No declarations to print');
+    return;
+  }
+  const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const officeName = settingsStore.officeName || 'Code of Conduct Bureau, State Office';
+  const rows = declarations.value
+    .map(
+      (d, idx) => `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>${d.reference_no || d.slip_number || '—'}</td>
+        <td>${d.declarant_name || '—'}</td>
+        <td>${d.organization_name || '—'}</td>
+        <td>${formatTypeLabel(d.declaration_type)}</td>
+        <td>${formatDate(d.date_submitted)}</td>
+        <td>${formatDate(d.date_sworn_to_court)}</td>
+        <td>${d.is_void ? 'Void' : formatDate(d.next_due_date)}</td>
+      </tr>`
+    )
+    .join('');
+
+  const html = `
+    <div class="print-header">
+      <h1>CODE OF CONDUCT BUREAU</h1>
+      <p>${officeName}</p>
+      <p><strong>Declarations Register</strong> — ${today} (${declarations.value.length} records)</p>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>S/N</th>
+          <th>Reference No.</th>
+          <th>Declarant</th>
+          <th>Organization</th>
+          <th>Type</th>
+          <th>Date Submitted</th>
+          <th>Date Sworn to Court</th>
+          <th>Next Due</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+    <div class="print-footer">
+      <span>${officeName} · Total Declarations: ${declarations.value.length}</span>
+      <span>Generated: ${today} by ${authStore.user?.full_name || 'System'}</span>
+    </div>
+  `;
+  await printHtml({ html, orientation: 'landscape' });
+}
+
 // Check for reprint query param on mount
 onMounted(async () => {
   await loadDeclarations();
@@ -279,6 +359,16 @@ onMounted(async () => {
       <div>
         <h1 class="text-2xl font-bold text-text-primary">Declarations</h1>
         <p class="text-text-secondary mt-1">View and manage asset declaration records</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button @click="exportDeclarations" class="btn-secondary flex items-center gap-2">
+          <Download class="w-4 h-4" />
+          Export Excel
+        </button>
+        <button @click="printDeclarationsRegister" class="btn-secondary flex items-center gap-2">
+          <Printer class="w-4 h-4" />
+          Print Register
+        </button>
       </div>
     </div>
 

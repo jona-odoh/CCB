@@ -10,6 +10,7 @@ import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import {
   getOfficeName,
   getIssuingAuthorityName,
@@ -76,7 +77,7 @@ const showSlipPreview = ref(false);
 const slipPreviewData = ref(null);
 
 const columns = [
-  { key: 'registration_no', label: 'Registration No.', sortable: true },
+  { key: 'latest_reference_no', label: 'Reference No.', sortable: true },
   { key: 'full_name', label: 'Name', sortable: true },
   { key: 'rank', label: 'Rank', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
@@ -90,7 +91,7 @@ const columns = [
 ];
 
 const defaultVisibleColumnKeys = [
-  'registration_no',
+  'latest_reference_no',
   'full_name',
   'organization_name',
   'last_submitted_date',
@@ -128,6 +129,11 @@ async function loadData() {
         o.category as organization_category,
         o.lga as organization_lga,
         COALESCE(NULLIF(d.lga, ''), o.lga, '') as effective_lga,
+        (SELECT COALESCE(dec.reference_no, dec.slip_number)
+           FROM declarations dec
+          WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+          ORDER BY dec.date_submitted DESC, dec.created_at DESC
+          LIMIT 1) as latest_reference_no,
         (SELECT dec.date_submitted
            FROM declarations dec
           WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
@@ -165,8 +171,8 @@ async function loadData() {
     }
 
     if (searchQuery.value) {
-      sql += ` AND (d.full_name LIKE ? OR d.registration_no LIKE ? OR d.staff_id LIKE ? OR o.name LIKE ?)`;
-      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+      sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR o.name LIKE ? OR EXISTS (SELECT 1 FROM declarations dec_s WHERE dec_s.declarant_id = d.id AND COALESCE(dec_s.is_void, 0) = 0 AND (dec_s.reference_no LIKE ? OR dec_s.slip_number LIKE ?)))`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
     }
     if (orgFilter.value) {
       sql += ` AND d.organization_id = ?`;
@@ -310,13 +316,13 @@ async function handleReceiveDeclaration() {
   }
 }
 
-function exportToExcel() {
+async function exportToExcel() {
   if (dueList.value.length === 0) {
     toast.warning('No records to export');
     return;
   }
   const data = dueList.value.map((d) => ({
-    'Registration No.': d.registration_no || '',
+    'Reference No.': d.latest_reference_no || '',
     'Staff ID': d.staff_id || '',
     'Name': d.full_name,
     'Rank': d.rank || '',
@@ -333,7 +339,7 @@ function exportToExcel() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Declaration Due');
-  XLSX.writeFile(wb, `Declaration_Due_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Declaration_Due_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 function escapeHtml(val) {
@@ -488,7 +494,7 @@ onMounted(loadData);
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Reg no, name, staff ID, MDA..."
+            placeholder="Ref no, name, staff ID, MDA..."
             class="input-field pl-10"
           />
         </div>
@@ -535,8 +541,8 @@ onMounted(loadData);
         :striped="true"
         @update:visible-columns="visibleTableColumns = $event"
       >
-        <template #registration_no="{ row }">
-          <span class="font-mono text-xs text-primary font-medium">{{ row.registration_no || '—' }}</span>
+        <template #latest_reference_no="{ row }">
+          <span class="font-mono text-xs text-primary font-medium">{{ row.latest_reference_no || '—' }}</span>
         </template>
         <template #full_name="{ row }">
           <div>
@@ -595,7 +601,7 @@ onMounted(loadData);
           <p class="text-sm font-medium text-green-800">{{ receivingDeclarant.full_name }}</p>
           <p class="text-xs text-green-700">
             {{ receivingDeclarant.organization_name }} ·
-            {{ receivingDeclarant.registration_no || receivingDeclarant.staff_id || 'No Reg/Staff ID' }}
+            {{ receivingDeclarant.latest_reference_no || receivingDeclarant.staff_id || 'No Reference/Staff ID' }}
           </p>
         </div>
 

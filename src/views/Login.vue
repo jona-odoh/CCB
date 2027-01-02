@@ -1,11 +1,26 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
+import { useSettingsStore } from '@/stores/settings';
 import { Shield, Lock, User, Eye, EyeOff, AlertCircle } from 'lucide-vue-next';
 
 const router = useRouter();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
+
+const officeSubtitle = computed(() => {
+  const office = settingsStore.settings?.office_name;
+  const state = settingsStore.settings?.state_name;
+  if (office && state) return `${office} · ${state}`;
+  return office || state || 'State Office Management System';
+});
+
+const developerFooter = computed(() => {
+  const brand = String(settingsStore.settings?.dev_company || '').trim();
+  const name = String(settingsStore.settings?.dev_name || '').trim();
+  return brand || name || '';
+});
 
 const username = ref('');
 const password = ref('');
@@ -37,10 +52,16 @@ function togglePasswordVisibility() {
   showPassword.value = !showPassword.value;
 }
 
-onMounted(() => {
+onMounted(async () => {
   // Check if already authenticated
   if (authStore.isAuthenticated) {
     router.push('/');
+    return;
+  }
+  try {
+    await settingsStore.loadSettings();
+  } catch {
+    // non-fatal before login
   }
   username.value = '';
   password.value = '';
@@ -61,9 +82,8 @@ onMounted(() => {
 
       <!-- Title -->
       <div class="text-center mb-8">
-        <h1 class="text-2xl font-bold text-text-primary mb-2">CODE OF CONDUCT BUREAU</h1>
-        <p class="text-sm text-text-secondary">State Office Management System</p>
-        <p class="text-xs text-accent mt-1">Version 1.0.0 · Trial License</p>
+        <h1 class="text-2xl font-bold text-text-primary mb-1">CODE OF CONDUCT BUREAU</h1>
+        <p class="text-sm text-text-secondary">{{ officeSubtitle }}</p>
       </div>
 
       <!-- Login Card -->
@@ -138,17 +158,15 @@ onMounted(() => {
             <span v-else>Sign In</span>
           </button>
         </form>
-
-        <!-- First Login Hint -->
-        <div class="mt-6 p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800">
-          <p>First login: <code class="bg-white px-1 rounded">admin</code> / <code class="bg-white px-1 rounded">admin123</code> — change password in Settings → Security</p>
-        </div>
       </div>
 
       <!-- Footer -->
-      <p class="text-center text-xs text-text-secondary mt-6">
-        Code of Conduct Bureau &copy; {{ new Date().getFullYear() }}
-      </p>
+      <div class="text-center text-xs text-text-secondary mt-6 space-y-1">
+        <p>Code of Conduct Bureau &copy; {{ new Date().getFullYear() }}</p>
+        <p v-if="developerFooter" class="text-[11px] text-gray-400">
+          Developed by {{ developerFooter }}
+        </p>
+      </div>
     </div>
   </div>
 </template>

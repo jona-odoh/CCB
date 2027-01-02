@@ -21,6 +21,7 @@ import {
   ClipboardList,
   BarChart2,
   Key,
+  BookOpen,
 } from 'lucide-vue-next';
 
 const router = useRouter();
@@ -48,6 +49,7 @@ const navItems = computed(() => [
   { name: 'Visits', path: '/visits', icon: Activity, roles: ['director', 'admin', 'verification', 'viewer'] },
   { name: 'Activities', path: '/activities', icon: ClipboardList, roles: ['director', 'admin', 'verification', 'viewer'] },
   { name: 'Reports', path: '/reports', icon: BarChart2 },
+  { name: 'Help / Manual', path: '/manual', icon: BookOpen },
   { name: 'Settings', path: '/settings', icon: Settings, roles: ['director', 'admin'] },
   { name: 'License', path: '/license', icon: Key, roles: ['director', 'admin'] },
 ].filter(item => !item.roles || item.roles.includes(authStore.userRole)));

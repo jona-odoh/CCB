@@ -8,6 +8,7 @@ import { db } from '@/services/db';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import { useSettingsStore } from '@/stores/settings';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
@@ -54,7 +55,7 @@ const verifyForm = ref({
 });
 
 const columns = [
-  { key: 'registration_no', label: 'Reg No.', sortable: true },
+  { key: 'latest_reference_no', label: 'Reference No.', sortable: true },
   { key: 'full_name', label: 'Declarant', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
   { key: 'next_verification_due', label: 'Next Verification', sortable: true },
@@ -82,6 +83,14 @@ async function loadData() {
         o.name as organization_name,
         o.category as organization_category,
         o.lga as organization_lga,
+        (
+          SELECT COALESCE(decl.reference_no, decl.slip_number)
+          FROM declarations decl
+          WHERE decl.declarant_id = d.id
+            AND COALESCE(decl.is_void, 0) = 0
+          ORDER BY decl.date_submitted DESC, decl.created_at DESC
+          LIMIT 1
+        ) as latest_reference_no,
         (
           SELECT MAX(date_submitted)
           FROM declarations decl
@@ -121,8 +130,8 @@ async function loadData() {
     const params = [];
 
     if (searchQuery.value) {
-      sql += ` AND (d.full_name LIKE ? OR d.registration_no LIKE ? OR d.staff_id LIKE ? OR o.name LIKE ?)`;
-      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+      sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR o.name LIKE ? OR EXISTS (SELECT 1 FROM declarations dec_s WHERE dec_s.declarant_id = d.id AND COALESCE(dec_s.is_void, 0) = 0 AND (dec_s.reference_no LIKE ? OR dec_s.slip_number LIKE ?)))`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
     }
     if (orgFilter.value) {
       sql += ` AND d.organization_id = ?`;
@@ -227,13 +236,13 @@ async function handleVerify() {
   }
 }
 
-function exportAssetVerification() {
+async function exportAssetVerification() {
   if (dueForVerification.value.length === 0) {
     toast.warning('No records to export');
     return;
   }
   const data = dueForVerification.value.map((d) => ({
-    'Registration No.': d.registration_no || '',
+    'Reference No.': d.latest_reference_no || '',
     'Full Name': d.full_name,
     'Staff ID': d.staff_id || '',
     'Rank': d.rank || '',
@@ -250,7 +259,7 @@ function exportAssetVerification() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Asset Verification');
-  XLSX.writeFile(wb, `Asset_Verification_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Asset_Verification_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function printAssetVerification() {
@@ -271,7 +280,7 @@ async function printAssetVerification() {
       <thead>
         <tr>
           <th>S/N</th>
-          <th>Reg No.</th>
+          <th>Reference No.</th>
           <th>Full Name</th>
           <th>Organization</th>
           <th>Last Verified</th>
@@ -286,7 +295,7 @@ async function printAssetVerification() {
             (d, i) => `
           <tr>
             <td>${i + 1}</td>
-            <td>${d.registration_no || '—'}</td>
+            <td>${d.latest_reference_no || '—'}</td>
             <td>${d.full_name}</td>
             <td>${d.organization_name}</td>
             <td>${d.last_verification_date ? formatDate(d.last_verification_date) : 'Never'}</td>
@@ -428,7 +437,7 @@ onMounted(async () => {
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Reg no, name, staff ID, MDA..."
+            placeholder="Ref no, name, staff ID, MDA..."
             class="input-field pl-10"
           />
         </div>
@@ -472,8 +481,8 @@ onMounted(async () => {
         :hoverable="true"
         :striped="true"
       >
-        <template #registration_no="{ row }">
-          <span class="font-mono text-xs text-primary font-medium">{{ row.registration_no || '—' }}</span>
+        <template #latest_reference_no="{ row }">
+          <span class="font-mono text-xs text-primary font-medium">{{ row.latest_reference_no || '—' }}</span>
         </template>
         <template #full_name="{ row }">
           <div>

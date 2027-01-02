@@ -8,6 +8,7 @@ import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -265,7 +266,7 @@ async function handleDelete() {
   }
 }
 
-function exportActivities() {
+async function exportActivities() {
   if (activities.value.length === 0) {
     toast.warning('No activities to export');
     return;
@@ -288,7 +289,7 @@ function exportActivities() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Activities');
-  XLSX.writeFile(wb, `Activities_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Activities_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function printActivitiesList() {

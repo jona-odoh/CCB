@@ -470,7 +470,6 @@ pub async fn seed_dummy_data(
             ));
         }
 
-        let reg_no = format!("CCB/{}/{:04}", state_code, i + 1);
         let remarks_pool = [
             "Original sworn affidavit sighted and filed",
             "Submitted within statutory period",
@@ -486,18 +485,17 @@ pub async fn seed_dummy_data(
 
         sqlx::query(
             "INSERT INTO declarants (
-                id, organization_id, full_name, staff_id, registration_no, rank, grade_level,
+                id, organization_id, full_name, staff_id, rank, grade_level,
                 department, phone, email, date_of_assumption, date_due_for_declaration,
                 declaration_cycle_year, status, notes, remarks, category, lga,
                 last_verification_date, next_verification_due, verification_count,
                 is_dummy, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
         )
         .bind(&decl_id)
         .bind(org.id)
         .bind(&full_name)
         .bind(&staff_id)
-        .bind(&reg_no)
         .bind(rank)
         .bind(gl)
         .bind(dept)

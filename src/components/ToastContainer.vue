@@ -46,7 +46,17 @@ function getIconClass(type) {
         role="status"
       >
         <component :is="getIcon(item.type)" :class="['w-5 h-5 flex-shrink-0 mt-0.5', getIconClass(item.type)]" />
-        <span class="flex-1 break-words">{{ item.message }}</span>
+        <div class="flex-1 break-words space-y-1.5">
+          <p>{{ item.message }}</p>
+          <button
+            v-if="item.actionLabel && item.onAction"
+            type="button"
+            @click="item.onAction()"
+            class="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-white/80 hover:bg-white border border-current/20 shadow-sm transition-colors"
+          >
+            {{ item.actionLabel }}
+          </button>
+        </div>
         <button
           @click="removeToast(item.id)"
           class="p-0.5 rounded hover:bg-black/5 flex-shrink-0"

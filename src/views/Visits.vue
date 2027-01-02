@@ -8,6 +8,7 @@ import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -336,7 +337,7 @@ async function handleDelete() {
   }
 }
 
-function exportVisits() {
+async function exportVisits() {
   const data = getCurrentVisits();
   if (data.length === 0) {
     toast.warning('No visits to export');
@@ -362,7 +363,7 @@ function exportVisits() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(exportData);
   XLSX.utils.book_append_sheet(wb, ws, 'Visits');
-  XLSX.writeFile(wb, `Visits_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `Visits_Export_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function printVisitsList() {

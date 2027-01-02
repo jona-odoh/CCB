@@ -10,6 +10,7 @@ import Modal from '@/components/Modal.vue';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import { printHtml } from '@/services/print';
+import { saveWorkbook } from '@/services/files';
 import {
   Building2,
   Download,
@@ -283,7 +284,11 @@ async function generateReport() {
         )`;
         sql = `
           SELECT
-            d.registration_no,
+            (SELECT COALESCE(dec.reference_no, dec.slip_number)
+               FROM declarations dec
+              WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+              ORDER BY dec.date_submitted DESC, dec.created_at DESC
+              LIMIT 1) as latest_reference_no,
             d.full_name,
             d.staff_id,
             d.rank,
@@ -352,6 +357,11 @@ async function generateReport() {
         sql = `
           SELECT
             d.*,
+            (SELECT COALESCE(dec.reference_no, dec.slip_number)
+               FROM declarations dec
+              WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+              ORDER BY dec.date_submitted DESC, dec.created_at DESC
+              LIMIT 1) as latest_reference_no,
             o.name as organization_name,
             o.category as organization_category,
             o.lga as organization_lga
@@ -636,7 +646,7 @@ async function generateReport() {
   }
 }
 
-function exportReport() {
+async function exportReport() {
   if (activeReport.value === 'summary') {
     toast.info('Executive Summary export is not tabular — use Print Report instead');
     return;
@@ -657,7 +667,7 @@ function exportReport() {
   const wb = XLSX.utils.book_new();
   const ws = XLSX.utils.json_to_sheet(data);
   XLSX.utils.book_append_sheet(wb, ws, 'Report');
-  XLSX.writeFile(wb, `${activeReport.value}_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  await saveWorkbook(wb, `${activeReport.value}_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
 async function printReport() {
@@ -789,7 +799,7 @@ function getPrintColumns() {
       ];
     case 'declaration_due':
       return [
-        { key: 'registration_no', label: 'Registration No.' },
+        { key: 'latest_reference_no', label: 'Reference No.' },
         { key: 'full_name', label: 'Full Name' },
         { key: 'rank', label: 'Rank' },
         { key: 'organization_name', label: 'Organization' },
@@ -801,7 +811,7 @@ function getPrintColumns() {
       ];
     case 'asset_verification':
       return [
-        { key: 'registration_no', label: 'Registration No.' },
+        { key: 'latest_reference_no', label: 'Reference No.' },
         { key: 'full_name', label: 'Full Name' },
         { key: 'staff_id', label: 'Staff ID' },
         { key: 'organization_name', label: 'Organization' },

@@ -1076,6 +1076,74 @@ fn restore_database_backup(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<Rest
     })
 }
 
+#[derive(Serialize)]
+struct SaveFileResult {
+    saved_path: String,
+    folder_path: String,
+    size_bytes: usize,
+}
+
+#[tauri::command]
+fn save_file(
+    app: tauri::AppHandle,
+    filename: String,
+    bytes: Vec<u8>,
+) -> Result<SaveFileResult, String> {
+    let clean_name = PathBuf::from(&filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Invalid filename".to_string())?;
+
+    let downloads_dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| {
+            std::env::var("USERPROFILE")
+                .map(|p| PathBuf::from(p).join("Downloads"))
+                .map_err(|_| tauri::Error::AssetNotFound("Downloads".into()))
+        })
+        .map_err(|e| format!("Failed to locate Downloads folder: {e}"))?;
+
+    fs::create_dir_all(&downloads_dir)
+        .map_err(|e| format!("Failed to access Downloads folder: {e}"))?;
+
+    let target = downloads_dir.join(&clean_name);
+    fs::write(&target, &bytes)
+        .map_err(|e| format!("Failed to write file to {}: {e}", target.display()))?;
+
+    Ok(SaveFileResult {
+        saved_path: target.to_string_lossy().to_string(),
+        folder_path: downloads_dir.to_string_lossy().to_string(),
+        size_bytes: bytes.len(),
+    })
+}
+
+#[tauri::command]
+fn open_folder(path: String) -> Result<(), String> {
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err(format!("Path does not exist: {path}"));
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = std::process::Command::new("explorer");
+        if p.is_file() {
+            cmd.arg(format!("/select,{}", p.to_string_lossy()));
+        } else {
+            cmd.arg(&p);
+        }
+        cmd.spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("open_folder is only implemented on Windows".to_string())
+    }
+}
+
 #[tauri::command]
 fn restart_app(app: tauri::AppHandle) {
     app.restart();
@@ -1186,6 +1254,8 @@ pub fn run() {
             get_db_info,
             create_database_backup,
             restore_database_backup,
+            save_file,
+            open_folder,
             restart_app
         ])
         .run(tauri::generate_context!())
