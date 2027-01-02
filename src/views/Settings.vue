@@ -28,6 +28,7 @@ import {
   Info,
   Trash2,
   Key,
+  Database,
 } from 'lucide-vue-next';
 
 const route = useRoute();
@@ -97,6 +98,29 @@ const lastSafetyBackupPath = ref('');
 const lastBackupAt = computed(() => settingsStore.settings?.last_backup_at || '');
 const canRestore = computed(() => authStore.isDirector);
 
+// Developer / Test Data (Director only)
+const dummyStatus = ref({
+  seeded: false,
+  counts: {
+    organizations: 0,
+    declarants: 0,
+    declarations: 0,
+    verifications: 0,
+    visits: 0,
+    activities: 0,
+    users: 0,
+  },
+});
+const dummyLoading = ref(false);
+const dummyError = ref('');
+const isSeeding = ref(false);
+const isClearing = ref(false);
+const showSeedConfirm = ref(false);
+const showSeedSuccessModal = ref(false);
+const lastSeedResult = ref(null);
+const showClearConfirm = ref(false);
+const clearConfirmText = ref('');
+
 const tabs = computed(() => [
   { id: 'office', label: 'Office Settings', icon: Building2 },
   { id: 'issuing', label: 'Issuing Authority', icon: Settings, roles: ['director', 'admin'] },
@@ -134,6 +158,77 @@ async function loadData() {
   };
   await loadUsers();
   await loadDbInfo();
+  if (authStore.isDirector) {
+    await loadDummyStatus();
+  }
+}
+
+async function loadDummyStatus() {
+  dummyLoading.value = true;
+  dummyError.value = '';
+  try {
+    dummyStatus.value = await invoke('get_dummy_data_status');
+  } catch (err) {
+    console.error('Failed to load dummy data status:', err);
+    dummyError.value = String(err?.message || err);
+  } finally {
+    dummyLoading.value = false;
+  }
+}
+
+async function executeSeedDummy() {
+  if (isSeeding.value) return;
+  isSeeding.value = true;
+  dummyError.value = '';
+  try {
+    const res = await invoke('seed_dummy_data', {
+      input: {
+        user_id: authStore.user?.id || null,
+        user_name: authStore.user?.full_name || 'Director',
+        user_role: authStore.userRole,
+      },
+    });
+    lastSeedResult.value = res;
+    showSeedConfirm.value = false;
+    showSeedSuccessModal.value = true;
+    toast.success(`Seeded ${res.counts.organizations} orgs, ${res.counts.declarants} declarants, ${res.counts.declarations} declarations, ${res.counts.users} test users.`);
+    await loadDummyStatus();
+    await loadUsers();
+  } catch (err) {
+    console.error('Seed dummy data failed:', err);
+    dummyError.value = String(err?.message || err);
+    showSeedConfirm.value = false;
+    toast.error(dummyError.value);
+  } finally {
+    isSeeding.value = false;
+  }
+}
+
+async function executeClearDummy() {
+  if (isClearing.value || clearConfirmText.value.trim() !== 'CLEAR') return;
+  isClearing.value = true;
+  dummyError.value = '';
+  try {
+    const res = await invoke('clear_dummy_data', {
+      input: {
+        user_id: authStore.user?.id || null,
+        user_name: authStore.user?.full_name || 'Director',
+        user_role: authStore.userRole,
+      },
+    });
+    showClearConfirm.value = false;
+    clearConfirmText.value = '';
+    lastSeedResult.value = null;
+    toast.success(`Cleared dummy data (${res.deleted.organizations} orgs, ${res.deleted.declarants} declarants, ${res.deleted.declarations} declarations, ${res.deleted.users} users).`);
+    await loadDummyStatus();
+    await loadUsers();
+  } catch (err) {
+    console.error('Clear dummy data failed:', err);
+    dummyError.value = String(err?.message || err);
+    toast.error('Failed to clear dummy data: ' + dummyError.value);
+  } finally {
+    isClearing.value = false;
+  }
 }
 
 async function loadDbInfo() {
@@ -164,6 +259,8 @@ async function loadUsers() {
 watch(() => activeTab.value, (newTab) => {
   if (newTab === 'users') {
     loadUsers();
+  } else if (newTab === 'developer' && authStore.isDirector) {
+    loadDummyStatus();
   }
 });
 
@@ -589,6 +686,19 @@ onMounted(() => {
           >
             <Key class="w-4 h-4" />
             License
+          </button>
+          <button
+            v-if="authStore.isDirector"
+            @click="activeTab = 'developer'"
+            :class="[
+              'flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors',
+              activeTab === 'developer'
+                ? 'bg-primary text-white'
+                : 'text-text-secondary hover:text-text-primary hover:bg-gray-100',
+            ]"
+          >
+            <Database class="w-4 h-4" />
+            Developer / Test Data
           </button>
           <button
             @click="activeTab = 'about'"
@@ -1039,6 +1149,203 @@ onMounted(() => {
             Open License Page
           </button>
         </div>
+      </div>
+
+      <!-- Developer / Test Data Tab (Director only) -->
+      <div v-if="activeTab === 'developer' && authStore.isDirector" class="p-6 space-y-6">
+        <div>
+          <h2 class="text-lg font-semibold text-text-primary">Developer / Test Data</h2>
+          <p class="text-text-secondary mt-1">
+            Seed realistic offline test data (18 MDAs, 120 declarants, 90 declarations, 25 verifications, 12 visits, 15 activities, 5 role test users) and remove it cleanly without touching real records, settings, license, or the admin account.
+          </p>
+        </div>
+
+        <div v-if="dummyError" class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm flex items-center gap-2">
+          <AlertTriangle class="w-5 h-5 flex-shrink-0" />
+          <span>{{ dummyError }}</span>
+        </div>
+
+        <!-- Status & Counts -->
+        <div class="card p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <Database class="w-5 h-5 text-primary" />
+              <span class="font-semibold text-text-primary">Dummy Data Status:</span>
+              <span
+                class="px-2.5 py-0.5 rounded-full text-xs font-semibold"
+                :class="dummyStatus.seeded ? 'bg-amber-100 text-amber-800' : 'bg-gray-100 text-gray-700'"
+              >
+                {{ dummyStatus.seeded ? 'Seeded' : 'Not Seeded' }}
+              </span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="showSeedConfirm = true"
+                :disabled="dummyStatus.seeded || isSeeding || dummyLoading"
+                class="btn-primary flex items-center gap-2"
+                :title="dummyStatus.seeded ? 'Clear existing dummy data before seeding again' : 'Seed dummy test data'"
+              >
+                <Database class="w-4 h-4" />
+                {{ isSeeding ? 'Seeding...' : 'Seed Dummy Data' }}
+              </button>
+              <button
+                type="button"
+                @click="clearConfirmText = ''; showClearConfirm = true"
+                :disabled="!dummyStatus.seeded || isClearing || dummyLoading"
+                class="btn-danger flex items-center gap-2"
+              >
+                <Trash2 class="w-4 h-4" />
+                {{ isClearing ? 'Clearing...' : 'Clear Dummy Data' }}
+              </button>
+            </div>
+          </div>
+
+          <p v-if="dummyStatus.seeded" class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+            Dummy data is currently present. Clear existing dummy data first before seeding again.
+          </p>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2">
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Organizations</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.organizations }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Declarants</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.declarants }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Declarations</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.declarations }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Verifications</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.verifications }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Visits</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.visits }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Activities</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.activities }}</p>
+            </div>
+            <div class="p-3 bg-gray-50 rounded-lg text-center">
+              <p class="text-xs text-text-secondary">Test Users</p>
+              <p class="text-xl font-bold text-text-primary mt-0.5">{{ dummyStatus.counts.users }}</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Test User Credentials Reference (when seeded) -->
+        <div v-if="dummyStatus.seeded" class="card p-5 space-y-3">
+          <h3 class="font-semibold text-text-primary text-sm">Seeded Test User Accounts (Password: <code class="bg-gray-100 px-1.5 py-0.5 rounded">Test1234</code>)</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-xs">
+            <div class="p-2.5 bg-gray-50 rounded border border-border">
+              <p class="font-mono font-semibold text-primary">director.test</p>
+              <p class="text-text-secondary">Role: Director</p>
+            </div>
+            <div class="p-2.5 bg-gray-50 rounded border border-border">
+              <p class="font-mono font-semibold text-primary">admin.test</p>
+              <p class="text-text-secondary">Role: Admin</p>
+            </div>
+            <div class="p-2.5 bg-gray-50 rounded border border-border">
+              <p class="font-mono font-semibold text-primary">registry.test</p>
+              <p class="text-text-secondary">Role: Registry</p>
+            </div>
+            <div class="p-2.5 bg-gray-50 rounded border border-border">
+              <p class="font-mono font-semibold text-primary">verification.test</p>
+              <p class="text-text-secondary">Role: Verification</p>
+            </div>
+            <div class="p-2.5 bg-gray-50 rounded border border-border">
+              <p class="font-mono font-semibold text-primary">viewer.test</p>
+              <p class="text-text-secondary">Role: Viewer</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Seed Confirm Modal -->
+        <Modal v-model="showSeedConfirm" title="Seed Dummy Test Data" size="md">
+          <div class="space-y-3 text-sm text-text-secondary">
+            <p>This will atomically insert flagged test data (<code>is_dummy = 1</code>):</p>
+            <ul class="list-disc list-inside space-y-1 text-text-primary">
+              <li>18 Organizations (6 FPO, 6 SPO, 6 LGPO)</li>
+              <li>120 Declarants across all organizations</li>
+              <li>90 Declarations with valid reference numbers</li>
+              <li>25 Verification records (15 due/overdue + 10 recent)</li>
+              <li>12 Visits &amp; 15 Activities</li>
+              <li>5 Test Users (one per role, password <code>Test1234</code>)</li>
+            </ul>
+            <p class="text-xs">Real records, office settings, license, and the default admin user are never modified.</p>
+          </div>
+          <template #footer>
+            <button type="button" @click="showSeedConfirm = false" :disabled="isSeeding" class="btn-secondary">Cancel</button>
+            <button type="button" @click="executeSeedDummy" :disabled="isSeeding" class="btn-primary">
+              {{ isSeeding ? 'Seeding...' : 'Confirm Seed' }}
+            </button>
+          </template>
+        </Modal>
+
+        <!-- Seed Success Modal (shows credentials) -->
+        <Modal v-model="showSeedSuccessModal" title="Dummy Data Seeded Successfully" size="md">
+          <div v-if="lastSeedResult" class="space-y-4 text-sm">
+            <p class="text-green-800 font-medium">
+              Test data seeded using state code <code class="bg-green-50 px-1.5 py-0.5 rounded">{{ lastSeedResult.state_code_used }}</code>.
+            </p>
+            <div class="overflow-x-auto border border-border rounded-lg">
+              <table class="table text-xs">
+                <thead>
+                  <tr>
+                    <th>Username</th>
+                    <th>Role</th>
+                    <th>Password</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="u in lastSeedResult.test_users" :key="u.username">
+                    <td class="font-mono font-semibold text-primary">{{ u.username }}</td>
+                    <td class="capitalize">{{ u.role }}</td>
+                    <td class="font-mono">{{ u.password }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <template #footer>
+            <button type="button" @click="showSeedSuccessModal = false" class="btn-primary">Done</button>
+          </template>
+        </Modal>
+
+        <!-- Clear Confirm Modal (requires typing CLEAR) -->
+        <Modal v-model="showClearConfirm" title="Clear Dummy Test Data" size="md">
+          <div class="space-y-3 text-sm text-text-secondary">
+            <p>
+              This will permanently delete all <code>is_dummy = 1</code> rows in FK-safe order and reset dummy reference sequences.
+              Real records, settings, license, and the default <code>admin</code> account will not be touched.
+            </p>
+            <div>
+              <label class="label-field">Type <strong>CLEAR</strong> to confirm *</label>
+              <input
+                v-model="clearConfirmText"
+                type="text"
+                class="input-field font-mono"
+                placeholder="Type CLEAR"
+                autocomplete="off"
+              />
+            </div>
+          </div>
+          <template #footer>
+            <button type="button" @click="showClearConfirm = false; clearConfirmText = ''" :disabled="isClearing" class="btn-secondary">Cancel</button>
+            <button
+              type="button"
+              @click="executeClearDummy"
+              :disabled="isClearing || clearConfirmText.trim() !== 'CLEAR'"
+              class="btn-danger"
+            >
+              {{ isClearing ? 'Clearing...' : 'Clear Dummy Data' }}
+            </button>
+          </template>
+        </Modal>
       </div>
 
       <!-- About Tab -->

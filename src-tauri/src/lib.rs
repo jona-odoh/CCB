@@ -9,6 +9,8 @@ use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
 use uuid::Uuid;
 
+mod seeder;
+
 #[derive(Serialize)]
 struct DbInfo {
     db_path: String,
@@ -90,7 +92,7 @@ fn resolve_db_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, PathBuf
     Ok((db_path, pending_path, backup_dir))
 }
 
-async fn open_sqlite_conn(app: &tauri::AppHandle) -> Result<SqliteConnection, String> {
+pub(crate) async fn open_sqlite_conn(app: &tauri::AppHandle) -> Result<SqliteConnection, String> {
     let (db_path, _, _) = resolve_db_paths(app)?;
     let opts = SqliteConnectOptions::new()
         .filename(&db_path)
@@ -106,11 +108,11 @@ async fn open_sqlite_conn(app: &tauri::AppHandle) -> Result<SqliteConnection, St
     Ok(conn)
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
-fn state_code_from_name(state_name: &str) -> String {
+pub(crate) fn state_code_from_name(state_name: &str) -> String {
     let n = state_name.trim().to_lowercase();
     let code = match n.as_str() {
         "abia" => "ABI",
@@ -164,14 +166,14 @@ fn state_code_from_name(state_name: &str) -> String {
         .to_uppercase()
 }
 
-fn sanitize_ref_segment(raw: &str) -> String {
+pub(crate) fn sanitize_ref_segment(raw: &str) -> String {
     raw.chars()
         .filter(|c| !c.is_whitespace() && *c != '/')
         .collect::<String>()
         .to_uppercase()
 }
 
-fn add_years_iso(date_str: &str, years: i32) -> Result<String, String> {
+pub(crate) fn add_years_iso(date_str: &str, years: i32) -> Result<String, String> {
     let parsed = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
         .map_err(|e| format!("Invalid date '{date_str}': {e}"))?;
     let target_year = parsed.year() + years;
@@ -931,6 +933,12 @@ pub fn run() {
             sql: include_str!("../migrations/009_void_declarations.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 10,
+            description: "dummy_data_tracking",
+            sql: include_str!("../migrations/010_dummy_data.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     // Runs strictly BEFORE tauri-plugin-sql opens ccb.db or executes migrations
@@ -960,6 +968,9 @@ pub fn run() {
             execute_transaction,
             receive_declaration,
             void_declaration,
+            seeder::get_dummy_data_status,
+            seeder::seed_dummy_data,
+            seeder::clear_dummy_data,
             get_db_info,
             create_database_backup,
             restore_database_backup,
