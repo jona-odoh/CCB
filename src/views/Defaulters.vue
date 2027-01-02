@@ -85,6 +85,7 @@ async function loadData() {
           SELECT MAX(date_submitted)
           FROM declarations decl
           WHERE decl.declarant_id = d.id
+            AND COALESCE(decl.is_void, 0) = 0
         ) as last_declaration_date
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
@@ -97,6 +98,7 @@ async function loadData() {
           OR NOT EXISTS (
             SELECT 1 FROM declarations dec2
             WHERE dec2.declarant_id = d.id
+              AND COALESCE(dec2.is_void, 0) = 0
               AND dec2.next_due_date IS NOT NULL
               AND dec2.next_due_date > date('now')
           )

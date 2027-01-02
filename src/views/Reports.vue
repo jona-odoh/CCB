@@ -160,6 +160,7 @@ async function generateReport() {
           JOIN declarants d ON d.id = dec.declarant_id
           JOIN organizations o ON o.id = dec.organization_id
           WHERE dec.date_submitted >= ? AND dec.date_submitted <= ?
+            AND COALESCE(dec.is_void, 0) = 0
             AND d.deleted_at IS NULL AND o.deleted_at IS NULL
         `;
         params = [dateFrom.value, dateTo.value];
@@ -208,6 +209,7 @@ async function generateReport() {
               SELECT MAX(date_submitted)
               FROM declarations decl
               WHERE decl.declarant_id = d.id
+                AND COALESCE(decl.is_void, 0) = 0
             ) as last_declaration_date
           FROM declarants d
           JOIN organizations o ON o.id = d.organization_id
@@ -220,6 +222,7 @@ async function generateReport() {
               OR NOT EXISTS (
                 SELECT 1 FROM declarations dec2
                 WHERE dec2.declarant_id = d.id
+                  AND COALESCE(dec2.is_void, 0) = 0
                   AND dec2.next_due_date IS NOT NULL
                   AND dec2.next_due_date > date('now')
               )
@@ -450,8 +453,8 @@ async function generateReport() {
         ] = await Promise.all([
           db.selectOne(`SELECT COUNT(*) as count FROM organizations WHERE deleted_at IS NULL`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE deleted_at IS NULL`),
-          db.selectOne(`SELECT COUNT(*) as count FROM declarations WHERE date_submitted >= ? AND date_submitted <= ?`, [dateFrom.value, dateTo.value]),
-          db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration != '' AND d.date_due_for_declaration <= date('now') AND (d.status = 'not_submitted' OR NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND dec2.next_due_date IS NOT NULL AND dec2.next_due_date > date('now')))`),
+          db.selectOne(`SELECT COUNT(*) as count FROM declarations WHERE date_submitted >= ? AND date_submitted <= ? AND COALESCE(is_void, 0) = 0`, [dateFrom.value, dateTo.value]),
+          db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration != '' AND d.date_due_for_declaration <= date('now') AND (d.status = 'not_submitted' OR NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND COALESCE(dec2.is_void, 0) = 0 AND dec2.next_due_date IS NOT NULL AND dec2.next_due_date > date('now')))`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.status IN ('submitted', 'verified') AND (d.next_verification_due IS NULL OR d.next_verification_due <= date('now'))`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE visit_date >= date('now') AND status IN ('planned', 'in_progress')`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE status = 'completed'`),

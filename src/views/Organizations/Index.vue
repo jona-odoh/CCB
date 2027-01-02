@@ -333,7 +333,7 @@ async function openEditModal(org) {
   editOrgDeclCount.value = 0;
   try {
     const row = await db.selectOne(
-      `SELECT COUNT(*) as count FROM declarations WHERE organization_id = ?`,
+      `SELECT COUNT(*) as count FROM declarations WHERE organization_id = ? AND COALESCE(is_void, 0) = 0`,
       [org.id]
     );
     editOrgDeclCount.value = row?.count || 0;

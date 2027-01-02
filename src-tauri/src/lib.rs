@@ -49,6 +49,25 @@ struct ReceiveDeclarationInput {
     notes: Option<String>,
     received_by_user_id: Option<String>,
     received_by_name: Option<String>,
+    user_role: Option<String>,
+    override_duplicate: Option<bool>,
+    override_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct VoidDeclarationInput {
+    declaration_id: String,
+    reason: String,
+    voided_by_user_id: Option<String>,
+    voided_by_name: Option<String>,
+    user_role: Option<String>,
+}
+
+#[derive(Serialize)]
+struct VoidDeclarationResult {
+    declaration_id: String,
+    reference_no: String,
+    declarant_status: String,
 }
 
 #[derive(Serialize)]
@@ -241,7 +260,9 @@ async fn repair_orphaned_submitted_declarants(app: &tauri::AppHandle) {
          WHERE status = 'submitted'
            AND deleted_at IS NULL
            AND NOT EXISTS (
-             SELECT 1 FROM declarations dec WHERE dec.declarant_id = declarants.id
+             SELECT 1 FROM declarations dec
+             WHERE dec.declarant_id = declarants.id
+               AND COALESCE(dec.is_void, 0) = 0
            )",
     )
     .bind(&now)
@@ -353,6 +374,79 @@ async fn receive_declaration(
     let org_category: Option<String> = org_row.try_get("category").ok().flatten();
     let org_code_raw: Option<String> = org_row.try_get("code").ok().flatten();
     let org_lga: Option<String> = org_row.try_get("lga").ok().flatten();
+
+    // 2b. Duplicate declaration guard BEFORE incrementing reference_sequences
+    let mut duplicate_override_prev_ref: Option<String> = None;
+    let dup_row = match input.declaration_type.as_str() {
+        "periodic" => sqlx::query(
+            "SELECT COALESCE(reference_no, slip_number) as ref_no, date_submitted, next_due_date
+             FROM declarations
+             WHERE declarant_id = ?
+               AND declaration_type = 'periodic'
+               AND COALESCE(is_void, 0) = 0
+               AND next_due_date IS NOT NULL
+               AND (next_due_date > ? OR next_due_date > date('now'))
+             ORDER BY date_submitted DESC
+             LIMIT 1",
+        )
+        .bind(&input.declarant_id)
+        .bind(&input.date_submitted)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to check duplicate periodic declaration: {e}"))?,
+        "entry" => sqlx::query(
+            "SELECT COALESCE(reference_no, slip_number) as ref_no, date_submitted, next_due_date
+             FROM declarations
+             WHERE declarant_id = ?
+               AND declaration_type = 'entry'
+               AND COALESCE(is_void, 0) = 0
+             ORDER BY date_submitted DESC
+             LIMIT 1",
+        )
+        .bind(&input.declarant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to check duplicate entry declaration: {e}"))?,
+        "exit" => sqlx::query(
+            "SELECT COALESCE(reference_no, slip_number) as ref_no, date_submitted, next_due_date
+             FROM declarations
+             WHERE declarant_id = ?
+               AND declaration_type = 'exit'
+               AND COALESCE(is_void, 0) = 0
+             ORDER BY date_submitted DESC
+             LIMIT 1",
+        )
+        .bind(&input.declarant_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to check duplicate exit declaration: {e}"))?,
+        _ => None,
+    };
+
+    if let Some(existing) = dup_row {
+        let existing_ref: String = existing.try_get("ref_no").unwrap_or_default();
+        let existing_date: String = existing.try_get("date_submitted").unwrap_or_default();
+        let existing_next: Option<String> = existing.try_get("next_due_date").ok().flatten();
+        let can_override = input.override_duplicate.unwrap_or(false)
+            && input.user_role.as_deref() == Some("director")
+            && !input.override_reason.as_deref().unwrap_or("").trim().is_empty();
+
+        if !can_override {
+            let label = match input.declaration_type.as_str() {
+                "entry" => "Entry",
+                "exit" => "Exit",
+                _ => "Periodic",
+            };
+            let due_note = existing_next
+                .filter(|d| !d.is_empty())
+                .map(|d| format!(" (next due {d})"))
+                .unwrap_or_default();
+            return Err(format!(
+                "DUPLICATE_DECLARATION|An active {label} declaration already exists for this declarant: {existing_ref}, submitted on {existing_date}{due_note}."
+            ));
+        }
+        duplicate_override_prev_ref = Some(existing_ref);
+    }
 
     // 3. Resolve category
     let category = org_category
@@ -517,6 +611,9 @@ async fn receive_declaration(
         "declarant_name": declarant_name,
         "declaration_type": input.declaration_type,
         "copies": copies,
+        "director_override": duplicate_override_prev_ref.is_some(),
+        "override_reason": input.override_reason.as_deref().map(|s| s.trim()).filter(|s| !s.is_empty()),
+        "previous_reference_no": duplicate_override_prev_ref,
     })
     .to_string();
 
@@ -545,6 +642,155 @@ async fn receive_declaration(
         next_due_date,
         received_date: input.date_submitted,
         copies,
+    })
+}
+
+/// Voids an existing declaration (director/admin only) with reason.
+/// Reference number stays permanently burned. Recalculates declarant status & next due from remaining active declarations.
+#[tauri::command]
+async fn void_declaration(
+    app: tauri::AppHandle,
+    input: VoidDeclarationInput,
+) -> Result<VoidDeclarationResult, String> {
+    let role = input.user_role.as_deref().unwrap_or("");
+    if role != "director" && role != "admin" {
+        return Err("Only Director or Admin can void a declaration.".to_string());
+    }
+    let reason = input.reason.trim();
+    if reason.is_empty() {
+        return Err("A reason is required to void a declaration.".to_string());
+    }
+
+    let mut conn = open_sqlite_conn(&app).await?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("Failed to begin void_declaration transaction: {e}"))?;
+
+    let row = sqlx::query(
+        "SELECT id, declarant_id, COALESCE(reference_no, slip_number) as ref_no, COALESCE(is_void, 0) as is_void
+         FROM declarations
+         WHERE id = ?",
+    )
+    .bind(&input.declaration_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to load declaration: {e}"))?
+    .ok_or_else(|| "Declaration not found".to_string())?;
+
+    let already_void: i64 = row.try_get("is_void").unwrap_or(0);
+    if already_void != 0 {
+        return Err("This declaration is already voided.".to_string());
+    }
+
+    let declarant_id: String = row.try_get("declarant_id").unwrap_or_default();
+    let reference_no: String = row.try_get("ref_no").unwrap_or_default();
+    let now = now_iso();
+
+    // Mark declaration void (reference_no remains burned)
+    sqlx::query(
+        "UPDATE declarations
+         SET is_void = 1,
+             void_reason = ?,
+             voided_at = ?,
+             voided_by_user_id = ?,
+             voided_by_name = ?,
+             updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(reason)
+    .bind(&now)
+    .bind(input.voided_by_user_id.as_deref())
+    .bind(input.voided_by_name.as_deref().unwrap_or("System"))
+    .bind(&now)
+    .bind(&input.declaration_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to mark declaration void: {e}"))?;
+
+    // Recalculate declarant status & next due from remaining active declarations
+    let latest_active = sqlx::query(
+        "SELECT next_due_date, verification_status
+         FROM declarations
+         WHERE declarant_id = ? AND COALESCE(is_void, 0) = 0
+         ORDER BY date_submitted DESC
+         LIMIT 1",
+    )
+    .bind(&declarant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to check remaining declarations: {e}"))?;
+
+    let new_status: String;
+    if let Some(active) = latest_active {
+        let active_next_due: Option<String> = active.try_get("next_due_date").ok().flatten();
+        let active_verif: String = active.try_get("verification_status").unwrap_or_default();
+        new_status = if active_verif == "verified" {
+            "verified".to_string()
+        } else {
+            "submitted".to_string()
+        };
+        sqlx::query(
+            "UPDATE declarants
+             SET status = ?,
+                 date_due_for_declaration = COALESCE(?, date_due_for_declaration),
+                 updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&new_status)
+        .bind(active_next_due.as_deref())
+        .bind(&now)
+        .bind(&declarant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to recalculate declarant status: {e}"))?;
+    } else {
+        new_status = "not_submitted".to_string();
+        sqlx::query(
+            "UPDATE declarants
+             SET status = 'not_submitted',
+                 updated_at = ?
+             WHERE id = ?",
+        )
+        .bind(&now)
+        .bind(&declarant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to reset declarant status: {e}"))?;
+    }
+
+    // Audit log
+    let audit_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "reference_no": reference_no,
+        "declarant_id": declarant_id,
+        "reason": reason,
+        "new_declarant_status": new_status,
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO audit_logs (id, user_id, user_name, action, entity, entity_id, details, created_at)
+         VALUES (?, ?, ?, 'void', 'declaration', ?, ?, ?)",
+    )
+    .bind(&audit_id)
+    .bind(input.voided_by_user_id.as_deref())
+    .bind(input.voided_by_name.as_deref().unwrap_or("System"))
+    .bind(&input.declaration_id)
+    .bind(&details)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to write void audit log: {e}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("Failed to commit void_declaration transaction: {e}"))?;
+
+    Ok(VoidDeclarationResult {
+        declaration_id: input.declaration_id,
+        reference_no,
+        declarant_status: new_status,
     })
 }
 
@@ -679,6 +925,12 @@ pub fn run() {
             sql: include_str!("../migrations/008_must_change_password.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 9,
+            description: "void_declarations",
+            sql: include_str!("../migrations/009_void_declarations.sql"),
+            kind: MigrationKind::Up,
+        },
     ];
 
     // Runs strictly BEFORE tauri-plugin-sql opens ccb.db or executes migrations
@@ -707,6 +959,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             execute_transaction,
             receive_declaration,
+            void_declaration,
             get_db_info,
             create_database_backup,
             restore_database_backup,

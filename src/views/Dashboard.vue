@@ -104,7 +104,7 @@ async function loadDashboardData() {
       db.selectOne(`SELECT COUNT(*) as count FROM organizations WHERE deleted_at IS NULL`),
       db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE deleted_at IS NULL`),
       db.selectOne(
-        `SELECT COUNT(*) as count FROM declarations WHERE strftime('%Y', date_submitted) = ?`,
+        `SELECT COUNT(*) as count FROM declarations WHERE strftime('%Y', date_submitted) = ? AND COALESCE(is_void, 0) = 0`,
         [currentYear.toString()]
       ),
       db.selectOne(
@@ -119,6 +119,7 @@ async function loadDashboardData() {
              OR NOT EXISTS (
                SELECT 1 FROM declarations dec2
                WHERE dec2.declarant_id = d.id
+                 AND COALESCE(dec2.is_void, 0) = 0
                  AND dec2.next_due_date IS NOT NULL
                  AND dec2.next_due_date > date('now')
              )
@@ -181,6 +182,7 @@ async function loadDashboardData() {
       FROM declarations dec
       JOIN declarants d ON d.id = dec.declarant_id
       JOIN organizations o ON o.id = dec.organization_id
+      WHERE COALESCE(dec.is_void, 0) = 0
       ORDER BY dec.date_submitted DESC
       LIMIT 10
     `);
@@ -191,6 +193,7 @@ async function loadDashboardData() {
       `SELECT strftime('%m', date_submitted) as month, COUNT(*) as count
        FROM declarations
        WHERE strftime('%Y', date_submitted) = ?
+         AND COALESCE(is_void, 0) = 0
        GROUP BY month
        ORDER BY month`,
       [currentYear.toString()]

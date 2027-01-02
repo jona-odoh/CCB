@@ -24,6 +24,7 @@ import {
   Edit,
   ChevronDown,
   UserCheck,
+  Ban,
 } from 'lucide-vue-next';
 import { generateReference, getOfficeName, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault } from '@/services/slip';
 
@@ -32,6 +33,7 @@ const authStore = useAuthStore();
 const licenseStore = useLicenseStore();
 const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
 const canVerify = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isVerification) && !licenseStore.isReadOnly);
+const canVoid = computed(() => (authStore.isDirector || authStore.isAdmin) && !licenseStore.isReadOnly);
 
 const declarantId = route.params.id;
 const isLoading = ref(false);
@@ -41,6 +43,13 @@ const verifications = ref([]);
 const organizations = ref([]);
 const showReceiveModal = ref(false);
 const isReceiving = ref(false);
+const duplicateError = ref('');
+const overrideDuplicate = ref(false);
+const overrideReason = ref('');
+const showVoidModal = ref(false);
+const voidingDecl = ref(null);
+const voidReason = ref('');
+const isVoiding = ref(false);
 const showSlipPreview = ref(false);
 const slipPreviewData = ref(null);
 const receiveForm = ref({
@@ -109,6 +118,9 @@ async function loadDeclarant() {
 
 function openReceiveModal() {
   if (!declarant.value) return;
+  duplicateError.value = '';
+  overrideDuplicate.value = false;
+  overrideReason.value = '';
   receiveForm.value = {
     declarant_id: declarant.value.id,
     organization_id: declarant.value.organization_id,
@@ -122,9 +134,50 @@ function openReceiveModal() {
   showReceiveModal.value = true;
 }
 
+function openVoidModal(decl) {
+  voidingDecl.value = decl;
+  voidReason.value = '';
+  showVoidModal.value = true;
+}
+
+async function handleVoidDeclaration() {
+  if (!voidingDecl.value || isVoiding.value) return;
+  if (!voidReason.value.trim()) {
+    toast.warning('Please enter a reason for voiding this declaration.');
+    return;
+  }
+  isVoiding.value = true;
+  try {
+    const res = await invoke('void_declaration', {
+      input: {
+        declaration_id: voidingDecl.value.id,
+        reason: voidReason.value.trim(),
+        voided_by_user_id: authStore.user?.id || null,
+        voided_by_name: authStore.user?.full_name || 'System',
+        user_role: authStore.userRole,
+      },
+    });
+    showVoidModal.value = false;
+    voidingDecl.value = null;
+    voidReason.value = '';
+    toast.success(`Declaration ${res.reference_no} voided (reference remains burned).`);
+    await loadDeclarant();
+  } catch (error) {
+    console.error('Failed to void declaration:', error);
+    toast.error('Failed to void declaration: ' + String(error?.message || error));
+  } finally {
+    isVoiding.value = false;
+  }
+}
+
 async function handleReceiveDeclaration() {
   if (isReceiving.value) return;
+  if (overrideDuplicate.value && !overrideReason.value.trim()) {
+    toast.warning('Please provide a reason for Director override.');
+    return;
+  }
   isReceiving.value = true;
+  duplicateError.value = '';
 
   try {
     const result = await invoke('receive_declaration', {
@@ -139,6 +192,9 @@ async function handleReceiveDeclaration() {
         notes: receiveForm.value.notes || '',
         received_by_user_id: authStore.user?.id || null,
         received_by_name: authStore.user?.full_name || 'System',
+        user_role: authStore.userRole,
+        override_duplicate: overrideDuplicate.value,
+        override_reason: overrideDuplicate.value ? overrideReason.value.trim() : null,
       },
     });
 
@@ -151,6 +207,8 @@ async function handleReceiveDeclaration() {
     ]);
 
     showReceiveModal.value = false;
+    overrideDuplicate.value = false;
+    overrideReason.value = '';
     toast.success(`Declaration received — Reference: ${result.reference_no}`);
     await loadDeclarant();
 
@@ -178,7 +236,12 @@ async function handleReceiveDeclaration() {
     showSlipPreview.value = true;
   } catch (error) {
     console.error('Failed to receive declaration:', error);
-    toast.error('Failed to receive declaration: ' + String(error?.message || error));
+    const msg = String(error?.message || error);
+    if (msg.includes('DUPLICATE_DECLARATION|')) {
+      duplicateError.value = msg.split('DUPLICATE_DECLARATION|')[1];
+    } else {
+      toast.error('Failed to receive declaration: ' + msg);
+    }
   } finally {
     isReceiving.value = false;
   }
@@ -378,25 +441,45 @@ onMounted(() => {
               </tr>
             </template>
             <template v-else>
-              <tr v-for="decl in declarations" :key="decl.id">
-              <td class="font-mono text-sm text-primary">{{ decl.reference_no }}</td>
+              <tr v-for="decl in declarations" :key="decl.id" :class="decl.is_void ? 'opacity-70 bg-red-50/40' : ''">
+              <td>
+                <div class="font-mono text-sm" :class="decl.is_void ? 'line-through text-text-secondary' : 'text-primary'">
+                  {{ decl.reference_no || decl.slip_number }}
+                </div>
+                <div v-if="decl.is_void" class="mt-1 flex flex-wrap items-center gap-1.5">
+                  <span class="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-100 text-red-700">Void</span>
+                  <span class="text-xs text-red-700">{{ decl.void_reason }}</span>
+                </div>
+              </td>
               <td>{{ formatDeclarationType(decl.declaration_type) }}</td>
               <td>{{ formatDate(decl.date_submitted) }}</td>
               <td>{{ decl.received_by_name }}</td>
               <td>
-                <span :class="['status-pill', getVerificationStatusClass(decl.verification_status)]">
+                <span v-if="decl.is_void" class="status-pill bg-red-100 text-red-700">Void</span>
+                <span v-else :class="['status-pill', getVerificationStatusClass(decl.verification_status)]">
                   {{ formatStatusLabel(decl.verification_status) }}
                 </span>
               </td>
-              <td>{{ formatDate(decl.next_due_date) }}</td>
+              <td>{{ decl.is_void ? '—' : formatDate(decl.next_due_date) }}</td>
               <td>
-                <button
-                  class="btn-ghost p-1.5 text-primary hover:bg-green-50"
-                  @click="reprintSlip(decl)"
-                  title="Reprint Slip"
-                >
-                  <Eye class="w-4 h-4" />
-                </button>
+                <div class="flex items-center gap-1">
+                  <button
+                    v-if="!decl.is_void"
+                    class="btn-ghost p-1.5 text-primary hover:bg-green-50"
+                    @click="reprintSlip(decl)"
+                    title="Reprint Slip"
+                  >
+                    <Eye class="w-4 h-4" />
+                  </button>
+                  <button
+                    v-if="canVoid && !decl.is_void"
+                    class="btn-ghost p-1.5 text-text-secondary hover:text-red-600"
+                    @click="openVoidModal(decl)"
+                    title="Void Declaration"
+                  >
+                    <Ban class="w-4 h-4" />
+                  </button>
+                </div>
               </td>
             </tr>
             </template>
@@ -491,13 +574,64 @@ onMounted(() => {
           <label class="label-field">Notes</label>
           <textarea v-model="receiveForm.notes" rows="3" class="input-field" placeholder="Any additional notes" />
         </div>
+
+        <!-- Duplicate Declaration Guard Banner -->
+        <div v-if="duplicateError" class="p-3.5 bg-red-50 border border-red-200 rounded-lg space-y-3 text-sm">
+          <div class="flex items-start gap-2 text-red-800">
+            <AlertTriangle class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" />
+            <span>{{ duplicateError }}</span>
+          </div>
+
+          <div v-if="authStore.isDirector" class="pt-2 border-t border-red-200 space-y-2">
+            <label class="flex items-center gap-2 text-red-900 font-medium cursor-pointer">
+              <input type="checkbox" v-model="overrideDuplicate" class="w-4 h-4 rounded border-red-300 text-primary" />
+              Director Override (allow duplicate &amp; log reason to Audit Trail)
+            </label>
+            <div v-if="overrideDuplicate">
+              <label class="label-field text-red-900">Override Reason *</label>
+              <textarea
+                v-model="overrideReason"
+                rows="2"
+                class="input-field"
+                placeholder="Explain why a duplicate declaration is being accepted..."
+                required
+              />
+            </div>
+          </div>
+        </div>
       </form>
 
       <template #footer>
         <button type="button" @click="showReceiveModal = false" :disabled="isReceiving" class="btn-secondary">Cancel</button>
         <button type="submit" form="receive-form" :disabled="isReceiving" class="btn-primary">
           <Plus class="w-4 h-4 mr-1" />
-          {{ isReceiving ? 'Submitting...' : 'Submit & Generate Slip' }}
+          {{ isReceiving ? 'Submitting...' : (overrideDuplicate ? 'Override & Generate Slip' : 'Submit & Generate Slip') }}
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Void Declaration Modal -->
+    <Modal v-model="showVoidModal" title="Void Declaration" size="md">
+      <div v-if="voidingDecl" class="space-y-4">
+        <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900">
+          <p class="font-semibold">Reference: <span class="font-mono">{{ voidingDecl.reference_no || voidingDecl.slip_number }}</span></p>
+          <p class="mt-1">Voiding marks this declaration invalid and recalculates the declarant's status. The reference number remains permanently burned and will never be reused.</p>
+        </div>
+        <div>
+          <label class="label-field">Reason for Voiding *</label>
+          <textarea
+            v-model="voidReason"
+            rows="3"
+            class="input-field"
+            placeholder="e.g. Duplicate entry created during testing / wrong declarant..."
+            required
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" @click="showVoidModal = false" :disabled="isVoiding" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleVoidDeclaration" :disabled="isVoiding || !voidReason.trim()" class="btn-danger">
+          {{ isVoiding ? 'Voiding...' : 'Confirm Void' }}
         </button>
       </template>
     </Modal>

@@ -67,10 +67,11 @@ export async function printHtml({ html, orientation = 'landscape', margin = '12m
 
 /**
  * In-window A4 portrait printing for the official FORM CCB 1 Acknowledgement Slip.
+ * Uses @page { size: A4 portrait; margin: 0; } so the 210mm x 297mm slip container fits on exactly 1 page.
  */
 export function printSlip(onDone) {
   document.body.classList.remove('ccb-printing-host');
-  setDynamicPageStyle('portrait', '10mm');
+  setDynamicPageStyle('portrait', '0');
   document.body.classList.add('ccb-printing-slip');
 
   const onAfterPrint = () => {

@@ -1,7 +1,9 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter } from 'vue-router';
+import { invoke } from '@tauri-apps/api/core';
 import { useAuthStore } from '@/stores/auth';
+import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import DataTable from '@/components/DataTable.vue';
@@ -18,11 +20,14 @@ import {
   Eye,
   Printer,
   ChevronDown,
+  Ban,
 } from 'lucide-vue-next';
 
 const router = useRouter();
 const authStore = useAuthStore();
-const canManage = computed(() => authStore.isAdmin || authStore.isDirector || authStore.isRegistry);
+const licenseStore = useLicenseStore();
+const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isRegistry) && !licenseStore.isReadOnly);
+const canVoid = computed(() => (authStore.isDirector || authStore.isAdmin) && !licenseStore.isReadOnly);
 
 const isLoading = ref(false);
 const searchQuery = ref('');
@@ -33,6 +38,10 @@ const declarations = ref([]);
 const slipPreviewData = ref(null);
 const showSlipPreview = ref(false);
 const reprintSlipNumber = ref('');
+const showVoidModal = ref(false);
+const voidingDecl = ref(null);
+const voidReason = ref('');
+const isVoiding = ref(false);
 
 const columns = [
   { key: 'reference_no', label: 'Reference No', sortable: true },
@@ -88,16 +97,55 @@ async function loadDeclarations() {
   }
 }
 
+function openVoidModal(decl) {
+  voidingDecl.value = decl;
+  voidReason.value = '';
+  showVoidModal.value = true;
+}
+
+async function handleVoidDeclaration() {
+  if (!voidingDecl.value || isVoiding.value) return;
+  if (!voidReason.value.trim()) {
+    toast.warning('Please enter a reason for voiding this declaration.');
+    return;
+  }
+  isVoiding.value = true;
+  try {
+    const res = await invoke('void_declaration', {
+      input: {
+        declaration_id: voidingDecl.value.id,
+        reason: voidReason.value.trim(),
+        voided_by_user_id: authStore.user?.id || null,
+        voided_by_name: authStore.user?.full_name || 'System',
+        user_role: authStore.userRole,
+      },
+    });
+    showVoidModal.value = false;
+    voidingDecl.value = null;
+    voidReason.value = '';
+    toast.success(`Declaration ${res.reference_no} voided (reference remains burned).`);
+    await loadDeclarations();
+  } catch (error) {
+    console.error('Failed to void declaration:', error);
+    toast.error('Failed to void declaration: ' + String(error?.message || error));
+  } finally {
+    isVoiding.value = false;
+  }
+}
+
 async function handleReprint(refNo) {
   reprintSlipNumber.value = refNo;
 
   try {
-    // Find the declaration by reference_no or slip_number
     const declaration = declarations.value.find(
       d => d.reference_no === refNo || d.slip_number === refNo
     );
     if (!declaration) {
       toast.error('Declaration not found');
+      return;
+    }
+    if (declaration.is_void) {
+      toast.warning('Cannot print slip for a voided declaration.');
       return;
     }
 
@@ -235,6 +283,17 @@ onMounted(async () => {
         :hoverable="true"
         :striped="true"
       >
+        <template #reference_no="{ row }">
+          <div>
+            <span class="font-mono text-sm" :class="row.is_void ? 'line-through text-text-secondary' : 'text-primary'">
+              {{ row.reference_no || row.slip_number }}
+            </span>
+            <div v-if="row.is_void" class="mt-0.5 flex items-center gap-1.5">
+              <span class="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-red-100 text-red-700">Void</span>
+              <span class="text-xs text-red-700 truncate max-w-[180px]" :title="row.void_reason">{{ row.void_reason }}</span>
+            </div>
+          </div>
+        </template>
         <template #declaration_type="{ row }">
           <span>{{ formatTypeLabel(row.declaration_type) }}</span>
         </template>
@@ -242,11 +301,12 @@ onMounted(async () => {
           <span>{{ formatDate(row.date_submitted) }}</span>
         </template>
         <template #next_due_date="{ row }">
-          <span>{{ formatDate(row.next_due_date) }}</span>
+          <span>{{ row.is_void ? '—' : formatDate(row.next_due_date) }}</span>
         </template>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
             <button
+              v-if="!row.is_void"
               @click="handleReprint(row.reference_no || row.slip_number)"
               class="btn-ghost p-1.5 text-primary hover:bg-green-50"
               title="Print/Reprint Slip"
@@ -258,12 +318,46 @@ onMounted(async () => {
               class="btn-ghost p-1.5 text-text-secondary hover:text-primary"
               title="View Declarant"
             >
-              <ChevronDown class="w-4 h-4" />
+              <Eye class="w-4 h-4" />
+            </button>
+            <button
+              v-if="canVoid && !row.is_void"
+              @click="openVoidModal(row)"
+              class="btn-ghost p-1.5 text-text-secondary hover:text-red-600"
+              title="Void Declaration"
+            >
+              <Ban class="w-4 h-4" />
             </button>
           </div>
         </template>
       </DataTable>
     </div>
+
+    <!-- Void Declaration Modal -->
+    <Modal v-model="showVoidModal" title="Void Declaration" size="md">
+      <div v-if="voidingDecl" class="space-y-4">
+        <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-900">
+          <p class="font-semibold">Reference: <span class="font-mono">{{ voidingDecl.reference_no || voidingDecl.slip_number }}</span></p>
+          <p class="mt-1">Voiding marks this declaration invalid and recalculates the declarant's status. The reference number remains permanently burned and will never be reused.</p>
+        </div>
+        <div>
+          <label class="label-field">Reason for Voiding *</label>
+          <textarea
+            v-model="voidReason"
+            rows="3"
+            class="input-field"
+            placeholder="e.g. Duplicate declaration / wrong declarant..."
+            required
+          />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" @click="showVoidModal = false" :disabled="isVoiding" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleVoidDeclaration" :disabled="isVoiding || !voidReason.trim()" class="btn-danger">
+          {{ isVoiding ? 'Voiding...' : 'Confirm Void' }}
+        </button>
+      </template>
+    </Modal>
 
     <!-- Slip Preview Modal -->
     <SlipPreview
