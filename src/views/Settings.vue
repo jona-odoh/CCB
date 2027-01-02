@@ -461,11 +461,15 @@ async function executeRestore() {
     showRestoreConfirm.value = false;
     restoreFile.value = null;
     if (restoreFileInput.value) restoreFileInput.value.value = '';
+    toast.success('Backup staged. Restarting application to apply restore...');
     showRestartPrompt.value = true;
-    toast.success('Database restored. Please restart the application.');
+    setTimeout(() => {
+      restartApplication();
+    }, 800);
   } catch (error) {
     console.error('Restore failed:', error);
     backupError.value = String(error?.message || error);
+    showRestoreConfirm.value = false;
     toast.error('Restore failed: ' + backupError.value);
   } finally {
     isRestoring.value = false;
@@ -936,7 +940,7 @@ onMounted(() => {
             </div>
             <template v-else>
               <p class="text-sm text-text-secondary">
-                Select a previously exported <code>.db</code> backup file. An automatic safety backup of the current database will be created before restoring.
+                Select a previously exported <code>.db</code> backup file. <strong>Restore will restart the application</strong> to safely swap the database before it opens. An automatic safety backup of your current database is saved first.
               </p>
               <input
                 ref="restoreFileInput"
@@ -966,28 +970,27 @@ onMounted(() => {
               <strong class="text-text-primary">{{ restoreFile?.name }}</strong>?
             </p>
             <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-800">
-              This will replace all current data with the backup. An automatic safety backup of your current database will be saved first.
+              <strong>Restore will restart the app.</strong> The backup is staged and applied cleanly on startup before the database opens. An automatic safety backup of your current database will be saved first.
             </div>
           </div>
           <template #footer>
             <button type="button" @click="showRestoreConfirm = false; restoreFile = null" class="btn-secondary">Cancel</button>
             <button type="button" @click="executeRestore" :disabled="isRestoring" class="btn-danger">
-              {{ isRestoring ? 'Restoring...' : 'Yes, Restore Database' }}
+              {{ isRestoring ? 'Staging Restore...' : 'Restore & Restart App' }}
             </button>
           </template>
         </Modal>
 
         <!-- Restart Required Modal -->
-        <Modal v-model="showRestartPrompt" title="Restore Complete — Restart Required" size="md">
+        <Modal v-model="showRestartPrompt" title="Applying Restore — Restarting" size="md">
           <div class="space-y-3 text-sm text-text-secondary">
-            <p class="text-green-800 font-medium">Database restored successfully!</p>
+            <p class="text-green-800 font-medium">Backup staged successfully. Restarting application...</p>
             <p v-if="lastSafetyBackupPath" class="text-xs break-all">
               Safety backup saved to: <code>{{ lastSafetyBackupPath }}</code>
             </p>
-            <p>You must restart the application so SQLite loads the restored database cleanly.</p>
+            <p>If the app does not restart automatically, click Restart Now below.</p>
           </div>
           <template #footer>
-            <button type="button" @click="showRestartPrompt = false" class="btn-secondary">Later</button>
             <button type="button" @click="restartApplication" class="btn-primary">Restart Now</button>
           </template>
         </Modal>

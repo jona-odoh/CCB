@@ -3,53 +3,60 @@
 Standalone offline tool for issuing and renewing yearly Ed25519-signed licenses for CCB State Offices.
 Uses Node.js built-in `node:crypto` (Node 18+) — **zero external npm dependencies**.
 
-> **SECURITY**: Keep `private_key.pem` strictly offline and NEVER commit it to Git or ship it with the app. `tools/keygen/*.pem` is ignored in `.gitignore`.
+> **SECURITY**: Always store the private key **outside** this repository (e.g. `C:\dev\ccb-keys\private.pem`). Never commit private keys or issued license files. Both `*.pem` and `license_*.txt` are ignored in `.gitignore`.
 
 ## 1. Generate Vendor Keypair (One-Time)
 
-```bash
-node tools/keygen/keygen.js generate-keypair
+```powershell
+node tools/keygen/keygen.js generate-keypair --out-dir C:\dev\ccb-keys
+Move-Item -Force C:\dev\ccb-keys\private_key.pem C:\dev\ccb-keys\private.pem
 ```
 
-This creates:
-- `tools/keygen/private_key.pem` — keep offline in a secure vault.
-- `tools/keygen/public_key.txt` — raw 32-byte Base64 public key.
-
-Copy the Base64 string from `public_key.txt` into `EMBEDDED_PUBLIC_KEY_B64` in `src/services/license.js` before building the installer.
+Copy the raw 32-byte Base64 public key from `C:\dev\ccb-keys\public_key.txt` into `EMBEDDED_PUBLIC_KEY_B64` in `src/services/license.js` before building the installer.
 
 ## 2. Issue a 1-Year License for a State Office
 
-Ask the state office for their **Machine ID** (shown on Settings → License) if you want machine-bound activation, or omit `--machine-id` for an unbound state-office license.
+Unbound (state office license):
+```powershell
+node tools/keygen/keygen.js issue-license `
+  --state "NAS" `
+  --office "Code of Conduct Bureau Nasarawa State Office" `
+  --plan standard `
+  --days 365 `
+  --private-key C:\dev\ccb-keys\private.pem `
+  --out C:\dev\ccb-keys\license_nas.txt
+```
 
-```bash
-node tools/keygen/keygen.js issue-license \
-  --state "NAS" \
-  --office "Code of Conduct Bureau, Nasarawa State Office" \
-  --machine-id "CCB-1A2B3C4D-9E8F7A6B" \
-  --plan standard \
-  --days 365 \
-  --private-key tools/keygen/private_key.pem \
-  --out license_nas.txt
+Machine-bound (add `--machine-id` from Settings → License):
+```powershell
+node tools/keygen/keygen.js issue-license `
+  --state "NAS" `
+  --office "Code of Conduct Bureau Nasarawa State Office" `
+  --machine-id "CCB-XXXXXXXX-YYYYYYYY" `
+  --plan standard `
+  --days 365 `
+  --private-key C:\dev\ccb-keys\private.pem `
+  --out C:\dev\ccb-keys\license_nas.txt
 ```
 
 ## 3. Renew an Existing License
 
 Extends 365 days from current expiry if renewed early, or from today if already expired:
 
-```bash
-node tools/keygen/keygen.js renew-license \
-  --license-key "<EXISTING_KEY>" \
-  --private-key tools/keygen/private_key.pem \
-  --days 365 \
-  --out license_nas_renewed.txt
+```powershell
+node tools/keygen/keygen.js renew-license `
+  --license-key "<EXISTING_KEY>" `
+  --private-key C:\dev\ccb-keys\private.pem `
+  --days 365 `
+  --out C:\dev\ccb-keys\license_nas_renewed.txt
 ```
 
 ## 4. Verify a License Key
 
 Verifies using both `node:crypto` and WebCrypto `crypto.subtle` Ed25519 (exact same algorithm used in `src/services/license.js`):
 
-```bash
-node tools/keygen/keygen.js verify-license \
-  --license-key "<KEY>" \
-  --public-key tools/keygen/public_key.txt
+```powershell
+node tools/keygen/keygen.js verify-license `
+  --license-key "<KEY>" `
+  --public-key C:\dev\ccb-keys\public_key.txt
 ```

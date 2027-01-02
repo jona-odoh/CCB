@@ -24,6 +24,8 @@ dist-ssr
 *.sw?
 
 # License keys - PRIVATE KEYS MUST NEVER BE COMMITTED
+*.pem
+license_*.txt
 tools/keygen/private_key.pem
 tools/keygen/keys/private_key.pem
 tools/keygen/*.pem

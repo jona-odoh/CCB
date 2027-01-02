@@ -467,7 +467,6 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-opener",
  "tauri-plugin-sql",
- "thiserror 1.0.69",
  "uuid",
 ]
 

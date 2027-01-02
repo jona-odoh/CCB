@@ -8,9 +8,9 @@ import { db } from './db';
 import { useSettingsStore } from '@/stores/settings';
 
 // Ed25519 public key embedded in the app (raw 32 bytes, base64)
-// Generated via: node tools/keygen/keygen.js generate-keypair
-// Vendor keeps private_key.pem strictly offline; replace this with your production public key before release.
-const EMBEDDED_PUBLIC_KEY_B64 = 'EV7Q7HJwVqg0fVWL0zo9OMyySb8AljlxDP3j5E49VxI=';
+// Generated via: node tools/keygen/keygen.js generate-keypair --out-dir C:\dev\ccb-keys
+// Vendor keeps private.pem strictly offline outside the repository.
+const EMBEDDED_PUBLIC_KEY_B64 = 'CU5HjWPCwzcqOxuQLPZu+XQF88buHrnY0a71nYs6An4=';
 
 const TRIAL_DAYS = 30;
 const GRACE_DAYS = 14;
