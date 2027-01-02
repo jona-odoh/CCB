@@ -53,8 +53,9 @@ const chartData = ref(null);
 const reportTypes = [
   { id: 'compliance', label: 'MDA Compliance Report', icon: BarChart2, desc: 'Compliance rate by organization with bar chart' },
   { id: 'declarations', label: 'Declarations Received', icon: FileText, desc: 'All declarations received in date range' },
-  { id: 'defaulters', label: 'Defaulters List', icon: AlertTriangle, desc: 'Officers who have not submitted declarations' },
-  { id: 'verification', label: 'Verification Due', icon: CheckCircle2, desc: 'Officers due for 4-year verification' },
+  { id: 'defaulters', label: 'Defaulters List', icon: AlertTriangle, desc: 'Officers who failed to submit their declaration' },
+  { id: 'declaration_due', label: 'Declaration Due (4-Year)', icon: Calendar, desc: 'Declarants due to submit a fresh declaration' },
+  { id: 'asset_verification', label: 'Asset Verification', icon: CheckCircle2, desc: 'Officers verify assets declared by public officers' },
   { id: 'visits', label: 'Visits Report', icon: Activity, desc: 'Compliance visits conducted and scheduled' },
   { id: 'activities', label: 'Activities Report', icon: ClipboardList, desc: 'CCB activities, trainings, meetings' },
   { id: 'summary', label: 'Executive Summary', icon: LayoutDashboard, desc: 'High-level overview for management' },
@@ -271,7 +272,83 @@ async function generateReport() {
         break;
       }
 
-      case 'verification': {
+      case 'declaration_due': {
+        const dueExpr = `COALESCE(
+          (SELECT dec.next_due_date
+             FROM declarations dec
+            WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+            ORDER BY dec.date_submitted DESC, dec.created_at DESC
+            LIMIT 1),
+          d.date_due_for_declaration
+        )`;
+        sql = `
+          SELECT
+            d.registration_no,
+            d.full_name,
+            d.staff_id,
+            d.rank,
+            o.name as organization_name,
+            o.category as category,
+            o.lga as lga,
+            (SELECT dec.date_submitted
+               FROM declarations dec
+              WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+              ORDER BY dec.date_submitted DESC, dec.created_at DESC
+              LIMIT 1) as last_submitted_date,
+            ${dueExpr} as next_due_date,
+            d.status
+          FROM declarants d
+          JOIN organizations o ON o.id = d.organization_id
+          WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+            AND ${dueExpr} IS NOT NULL AND ${dueExpr} != ''
+            AND ${dueExpr} <= date('now', '+90 days')
+            AND COALESCE((SELECT dec.declaration_type
+                            FROM declarations dec
+                           WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+                           ORDER BY dec.date_submitted DESC, dec.created_at DESC
+                           LIMIT 1), '') != 'exit'
+        `;
+        params = [];
+        if (orgFilter.value) {
+          sql += ` AND d.organization_id = ?`;
+          params.push(orgFilter.value);
+        }
+        if (categoryFilter.value) {
+          sql += ` AND o.category = ?`;
+          params.push(categoryFilter.value);
+        }
+        if (lgaFilter.value) {
+          sql += ` AND o.lga = ?`;
+          params.push(lgaFilter.value);
+        }
+        sql += ` ORDER BY next_due_date ASC, o.name, d.full_name`;
+
+        const dueRows = await db.select(sql, params);
+        const todayDue = new Date();
+        todayDue.setHours(0, 0, 0, 0);
+        reportData.value = dueRows.map(d => {
+          const dt = new Date(d.next_due_date + 'T00:00:00');
+          const diff = Math.round((todayDue - dt) / 86400000);
+          return {
+            ...d,
+            days_overdue: Math.max(0, diff),
+            is_overdue: diff >= 0,
+          };
+        });
+        const ov = reportData.value.filter(d => d.is_overdue).length;
+        const up = reportData.value.length - ov;
+        chart = {
+          labels: ['Overdue', 'Upcoming (90d)'],
+          datasets: [{
+            label: 'Count',
+            data: [ov, up],
+            backgroundColor: ['#ef4444', '#f59e0b'],
+          }]
+        };
+        break;
+      }
+
+      case 'asset_verification': {
         sql = `
           SELECT
             d.*,
@@ -471,7 +548,7 @@ async function generateReport() {
           declarantCount,
           submittedCount,
           notSubmittedCount,
-          verificationDueCount,
+          declarationDueCount,
           upcomingVisitsCount,
           completedVisitsCount,
           activitiesCount,
@@ -480,7 +557,7 @@ async function generateReport() {
           db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE deleted_at IS NULL`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarations WHERE date_submitted >= ? AND date_submitted <= ? AND COALESCE(is_void, 0) = 0`, [dateFrom.value, dateTo.value]),
           db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration != '' AND d.date_due_for_declaration <= date('now') AND (d.status = 'not_submitted' OR NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND COALESCE(dec2.is_void, 0) = 0 AND dec2.next_due_date IS NOT NULL AND dec2.next_due_date > date('now')))`),
-          db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.status IN ('submitted', 'verified') AND ((d.next_verification_due IS NOT NULL AND d.next_verification_due != '' AND d.next_verification_due <= date('now')) OR ((d.next_verification_due IS NULL OR d.next_verification_due = '') AND d.last_verification_date IS NOT NULL AND d.last_verification_date != '' AND date(d.last_verification_date, '+4 years') <= date('now')) OR ((d.next_verification_due IS NULL OR d.next_verification_due = '') AND (d.last_verification_date IS NULL OR d.last_verification_date = '') AND EXISTS (SELECT 1 FROM declarations dec_v WHERE dec_v.declarant_id = d.id AND COALESCE(dec_v.is_void, 0) = 0 AND date(dec_v.date_submitted, '+4 years') <= date('now')) AND NOT EXISTS (SELECT 1 FROM declarations dec_r WHERE dec_r.declarant_id = d.id AND COALESCE(dec_r.is_void, 0) = 0 AND date(dec_r.date_submitted, '+4 years') > date('now'))))`),
+          db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND COALESCE((SELECT dec.next_due_date FROM declarations dec WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0 ORDER BY dec.date_submitted DESC, dec.created_at DESC LIMIT 1), d.date_due_for_declaration) IS NOT NULL AND COALESCE((SELECT dec.next_due_date FROM declarations dec WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0 ORDER BY dec.date_submitted DESC, dec.created_at DESC LIMIT 1), d.date_due_for_declaration) != '' AND COALESCE((SELECT dec.next_due_date FROM declarations dec WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0 ORDER BY dec.date_submitted DESC, dec.created_at DESC LIMIT 1), d.date_due_for_declaration) <= date('now', '+90 days') AND COALESCE((SELECT dec.declaration_type FROM declarations dec WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0 ORDER BY dec.date_submitted DESC, dec.created_at DESC LIMIT 1), '') != 'exit'`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE visit_date >= date('now') AND status IN ('planned', 'in_progress')`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE status = 'completed'`),
           db.selectOne(`SELECT COUNT(*) as count FROM activities WHERE date >= ? AND date <= ?`, [dateFrom.value, dateTo.value]),
@@ -526,7 +603,7 @@ async function generateReport() {
             totalDeclarants: declarantCount?.count || 0,
             submittedThisPeriod: submittedCount?.count || 0,
             notSubmitted: notSubmittedCount?.count || 0,
-            verificationDue: verificationDueCount?.count || 0,
+            declarationDue: declarationDueCount?.count || 0,
             upcomingVisits: upcomingVisitsCount?.count || 0,
             completedVisits: completedVisitsCount?.count || 0,
             activitiesThisPeriod: activitiesCount?.count || 0,
@@ -536,13 +613,13 @@ async function generateReport() {
         };
 
         chart = {
-          labels: ['Submitted', 'Not Submitted', 'Verification Due'],
+          labels: ['Submitted', 'Not Submitted', 'Declaration Due'],
           datasets: [{
             label: 'Count',
             data: [
               submittedCount?.count || 0,
               notSubmittedCount?.count || 0,
-              verificationDueCount?.count || 0,
+              declarationDueCount?.count || 0,
             ],
             backgroundColor: ['#22c55e', '#ef4444', '#3b82f6'],
           }]
@@ -613,7 +690,7 @@ async function printReport() {
         <div class="summary-card"><h4>Total Declarants</h4><div class="value">${stats.totalDeclarants}</div></div>
         <div class="summary-card"><h4>Submitted This Period</h4><div class="value">${stats.submittedThisPeriod}</div></div>
         <div class="summary-card"><h4>Not Submitted / Defaulters</h4><div class="value" style="color:#ef4444">${stats.notSubmitted}</div></div>
-        <div class="summary-card"><h4>Verification Due</h4><div class="value" style="color:#3b82f6">${stats.verificationDue}</div></div>
+        <div class="summary-card"><h4>Declaration Due</h4><div class="value" style="color:#3b82f6">${stats.declarationDue}</div></div>
         <div class="summary-card"><h4>Upcoming Visits</h4><div class="value" style="color:#f59e0b">${stats.upcomingVisits}</div></div>
         <div class="summary-card"><h4>Completed Visits</h4><div class="value" style="color:#22c55e">${stats.completedVisits}</div></div>
         <div class="summary-card"><h4>Activities</h4><div class="value">${stats.activitiesThisPeriod}</div></div>
@@ -710,13 +787,26 @@ function getPrintColumns() {
         { key: 'days_overdue', label: 'Days Overdue' },
         { key: 'last_declaration_date', label: 'Last Declaration' },
       ];
-    case 'verification':
+    case 'declaration_due':
       return [
+        { key: 'registration_no', label: 'Registration No.' },
+        { key: 'full_name', label: 'Full Name' },
+        { key: 'rank', label: 'Rank' },
+        { key: 'organization_name', label: 'Organization' },
+        { key: 'category', label: 'Category' },
+        { key: 'last_submitted_date', label: 'Last Submitted' },
+        { key: 'next_due_date', label: 'Next Due Date' },
+        { key: 'days_overdue', label: 'Days Overdue' },
+        { key: 'status', label: 'Status' },
+      ];
+    case 'asset_verification':
+      return [
+        { key: 'registration_no', label: 'Registration No.' },
         { key: 'full_name', label: 'Full Name' },
         { key: 'staff_id', label: 'Staff ID' },
         { key: 'organization_name', label: 'Organization' },
         { key: 'category', label: 'Category' },
-        { key: 'next_verification_due', label: 'Next Due' },
+        { key: 'next_verification_due', label: 'Next Verification' },
         { key: 'last_verification_date', label: 'Last Verified' },
         { key: 'verification_count', label: 'Count' },
         { key: 'days_overdue', label: 'Days Overdue' },
@@ -948,8 +1038,8 @@ onMounted(async () => {
               <p class="text-3xl font-bold text-red-600 mt-1">{{ reportData.stats.notSubmitted }}</p>
             </div>
             <div class="card p-4">
-              <p class="text-sm font-medium text-text-secondary">Verification Due</p>
-              <p class="text-3xl font-bold text-blue-600 mt-1">{{ reportData.stats.verificationDue }}</p>
+              <p class="text-sm font-medium text-text-secondary">Declaration Due</p>
+              <p class="text-3xl font-bold text-blue-600 mt-1">{{ reportData.stats.declarationDue }}</p>
             </div>
             <div class="card p-4">
               <p class="text-sm font-medium text-text-secondary">Upcoming Visits</p>

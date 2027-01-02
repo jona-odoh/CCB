@@ -549,6 +549,8 @@ onMounted(() => {
     <!-- Table -->
     <div class="card">
       <DataTable
+        table-key="organizations"
+        :locked-keys="['name', 'actions']"
         :columns="columns"
         :data="organizations"
         :loading="isLoading"

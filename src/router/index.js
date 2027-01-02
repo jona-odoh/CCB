@@ -66,10 +66,20 @@ const router = createRouter({
       meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'viewer'] },
     },
     {
-      path: '/verification-due',
-      name: 'VerificationDue',
-      component: () => import('@/views/VerificationDue.vue'),
+      path: '/declaration-due',
+      name: 'DeclarationDue',
+      component: () => import('@/views/DeclarationDue.vue'),
+      meta: { requiresAuth: true, roles: ['director', 'admin', 'registry', 'verification', 'viewer'] },
+    },
+    {
+      path: '/asset-verification',
+      name: 'AssetVerification',
+      component: () => import('@/views/AssetVerification.vue'),
       meta: { requiresAuth: true, roles: ['director', 'admin', 'verification', 'viewer'] },
+    },
+    {
+      path: '/verification-due',
+      redirect: '/declaration-due',
     },
     {
       path: '/visits',

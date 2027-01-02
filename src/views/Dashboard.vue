@@ -83,7 +83,7 @@ const stats = ref({
   totalDeclarants: 0,
   submittedCurrentYear: 0,
   notSubmitted: 0,
-  verificationDue: 0,
+  declarationDue: 0,
   upcomingVisits: 0,
 });
 const complianceData = ref([]);
@@ -99,7 +99,7 @@ async function loadDashboardData() {
       declarantCount,
       submittedCount,
       notSubmittedCount,
-      verificationDueCount,
+      declarationDueCount,
       upcomingVisitsCount,
     ] = await Promise.all([
       db.selectOne(`SELECT COUNT(*) as count FROM organizations WHERE deleted_at IS NULL`),
@@ -130,32 +130,38 @@ async function loadDashboardData() {
         `SELECT COUNT(*) as count FROM declarants d
          JOIN organizations o ON o.id = d.organization_id
          WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
-           AND d.status IN ('submitted', 'verified')
-           AND (
-             (d.next_verification_due IS NOT NULL AND d.next_verification_due != '' AND d.next_verification_due <= date('now'))
-             OR (
-               (d.next_verification_due IS NULL OR d.next_verification_due = '')
-               AND d.last_verification_date IS NOT NULL
-               AND d.last_verification_date != ''
-               AND date(d.last_verification_date, '+4 years') <= date('now')
-             )
-             OR (
-               (d.next_verification_due IS NULL OR d.next_verification_due = '')
-               AND (d.last_verification_date IS NULL OR d.last_verification_date = '')
-               AND EXISTS (
-                 SELECT 1 FROM declarations dec_v
-                 WHERE dec_v.declarant_id = d.id
-                   AND COALESCE(dec_v.is_void, 0) = 0
-                   AND date(dec_v.date_submitted, '+4 years') <= date('now')
-               )
-               AND NOT EXISTS (
-                 SELECT 1 FROM declarations dec_r
-                 WHERE dec_r.declarant_id = d.id
-                   AND COALESCE(dec_r.is_void, 0) = 0
-                   AND date(dec_r.date_submitted, '+4 years') > date('now')
-               )
-             )
-           )`
+           AND COALESCE(
+             (SELECT dec.next_due_date
+                FROM declarations dec
+               WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+               ORDER BY dec.date_submitted DESC, dec.created_at DESC
+               LIMIT 1),
+             d.date_due_for_declaration
+           ) IS NOT NULL
+           AND COALESCE(
+             (SELECT dec.next_due_date
+                FROM declarations dec
+               WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+               ORDER BY dec.date_submitted DESC, dec.created_at DESC
+               LIMIT 1),
+             d.date_due_for_declaration
+           ) != ''
+           AND COALESCE(
+             (SELECT dec.next_due_date
+                FROM declarations dec
+               WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+               ORDER BY dec.date_submitted DESC, dec.created_at DESC
+               LIMIT 1),
+             d.date_due_for_declaration
+           ) <= date('now', '+90 days')
+           AND COALESCE(
+             (SELECT dec.declaration_type
+                FROM declarations dec
+               WHERE dec.declarant_id = d.id AND COALESCE(dec.is_void, 0) = 0
+               ORDER BY dec.date_submitted DESC, dec.created_at DESC
+               LIMIT 1),
+             ''
+           ) != 'exit'`
       ),
       db.selectOne(
         `SELECT COUNT(*) as count FROM visits
@@ -169,7 +175,7 @@ async function loadDashboardData() {
       totalDeclarants: declarantCount?.count || 0,
       submittedCurrentYear: submittedCount?.count || 0,
       notSubmitted: notSubmittedCount?.count || 0,
-      verificationDue: verificationDueCount?.count || 0,
+      declarationDue: declarationDueCount?.count || 0,
       upcomingVisits: upcomingVisitsCount?.count || 0,
     };
 
@@ -401,14 +407,14 @@ onMounted(async () => {
         </div>
       </router-link>
 
-      <router-link to="/verification-due" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
+      <router-link to="/declaration-due" class="card p-5 hover:shadow-lg transition-shadow cursor-pointer block">
         <div class="flex items-center justify-between">
           <div>
-            <p class="text-sm font-medium text-text-secondary">Verification Due (4-Year)</p>
-            <p class="text-3xl font-bold text-blue-600 mt-1">{{ stats.verificationDue }}</p>
+            <p class="text-sm font-medium text-text-secondary">Declaration Due (4-Year)</p>
+            <p class="text-3xl font-bold text-blue-600 mt-1">{{ stats.declarationDue }}</p>
           </div>
           <div class="w-12 h-12 rounded-xl bg-blue-100 flex items-center justify-center">
-            <UserCheck class="w-6 h-6 text-blue-600" />
+            <Clock class="w-6 h-6 text-blue-600" />
           </div>
         </div>
         <div class="flex items-center gap-1 mt-3 text-sm text-text-secondary">
@@ -508,9 +514,9 @@ onMounted(async () => {
             <Calendar class="w-5 h-5" />
             <span>Schedule Visit</span>
           </router-link>
-          <router-link v-if="authStore.isVerification" to="/verification-due" class="btn-secondary w-full flex items-center justify-start gap-3">
+          <router-link v-if="authStore.isVerification" to="/asset-verification" class="btn-secondary w-full flex items-center justify-start gap-3">
             <UserCheck class="w-5 h-5" />
-            <span>Record Verification</span>
+            <span>Asset Verification</span>
           </router-link>
           <router-link v-if="authStore.isVerification" to="/activities" class="btn-secondary w-full flex items-center justify-start gap-3">
             <ClipboardList class="w-5 h-5" />

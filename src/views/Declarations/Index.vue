@@ -18,6 +18,7 @@ import {
   Filter,
   Calendar,
   Eye,
+  Edit,
   Printer,
   ChevronDown,
   Ban,
@@ -42,6 +43,10 @@ const showVoidModal = ref(false);
 const voidingDecl = ref(null);
 const voidReason = ref('');
 const isVoiding = ref(false);
+const showEditModal = ref(false);
+const editingDecl = ref(null);
+const editForm = ref({ date_sworn_to_court: '', notes: '' });
+const isSavingEdit = ref(false);
 
 const columns = [
   { key: 'reference_no', label: 'Reference No', sortable: true },
@@ -49,6 +54,7 @@ const columns = [
   { key: 'organization_name', label: 'Organization', sortable: true },
   { key: 'declaration_type', label: 'Type', sortable: true },
   { key: 'date_submitted', label: 'Date Submitted', sortable: true },
+  { key: 'date_sworn_to_court', label: 'Date Sworn to Court', sortable: true },
   { key: 'received_by_name', label: 'Received By', sortable: true },
   { key: 'next_due_date', label: 'Next Due', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
@@ -101,6 +107,45 @@ function openVoidModal(decl) {
   voidingDecl.value = decl;
   voidReason.value = '';
   showVoidModal.value = true;
+}
+
+function openEditModal(decl) {
+  editingDecl.value = decl;
+  editForm.value = {
+    date_sworn_to_court: decl.date_sworn_to_court || '',
+    notes: decl.notes || '',
+  };
+  showEditModal.value = true;
+}
+
+async function handleSaveEdit() {
+  if (!editingDecl.value || isSavingEdit.value) return;
+  isSavingEdit.value = true;
+  try {
+    const now = db.nowISO();
+    await db.execute(
+      `UPDATE declarations SET date_sworn_to_court = ?, notes = ?, updated_at = ? WHERE id = ?`,
+      [
+        editForm.value.date_sworn_to_court || null,
+        editForm.value.notes || '',
+        now,
+        editingDecl.value.id,
+      ]
+    );
+    await audit.update('declaration', editingDecl.value.id, {
+      date_sworn_to_court: editForm.value.date_sworn_to_court || null,
+      notes: editForm.value.notes || '',
+    });
+    showEditModal.value = false;
+    editingDecl.value = null;
+    toast.success('Declaration updated');
+    await loadDeclarations();
+  } catch (error) {
+    console.error('Failed to update declaration:', error);
+    toast.error('Failed to update declaration: ' + String(error?.message || error));
+  } finally {
+    isSavingEdit.value = false;
+  }
 }
 
 async function handleVoidDeclaration() {
@@ -276,6 +321,8 @@ onMounted(async () => {
     <!-- Table -->
     <div class="card">
       <DataTable
+        table-key="declarations"
+        :locked-keys="['reference_no', 'actions']"
         :columns="columns"
         :data="declarations"
         :loading="isLoading"
@@ -302,6 +349,9 @@ onMounted(async () => {
         <template #date_submitted="{ row }">
           <span>{{ formatDate(row.date_submitted) }}</span>
         </template>
+        <template #date_sworn_to_court="{ row }">
+          <span>{{ formatDate(row.date_sworn_to_court) }}</span>
+        </template>
         <template #next_due_date="{ row }">
           <span>{{ row.is_void ? '—' : formatDate(row.next_due_date) }}</span>
         </template>
@@ -314,6 +364,14 @@ onMounted(async () => {
               title="Print/Reprint Slip"
             >
               <Printer class="w-4 h-4" />
+            </button>
+            <button
+              v-if="canManage && !row.is_void"
+              @click="openEditModal(row)"
+              class="btn-ghost p-1.5 text-text-secondary hover:text-blue-600"
+              title="Edit Declaration Details"
+            >
+              <Edit class="w-4 h-4" />
             </button>
             <button
               @click="router.push({ name: 'DeclarantView', params: { id: row.declarant_id } })"
@@ -334,6 +392,30 @@ onMounted(async () => {
         </template>
       </DataTable>
     </div>
+
+    <!-- Edit Declaration Modal -->
+    <Modal v-model="showEditModal" title="Edit Declaration Details" size="md">
+      <div v-if="editingDecl" class="space-y-4">
+        <div class="p-3 bg-gray-50 border border-border rounded-lg text-sm">
+          <p class="font-mono font-medium text-primary">{{ editingDecl.reference_no || editingDecl.slip_number }}</p>
+          <p class="text-xs text-text-secondary mt-0.5">{{ editingDecl.declarant_name }} · Submitted {{ formatDate(editingDecl.date_submitted) }}</p>
+        </div>
+        <div>
+          <label class="label-field">Date Sworn to Court</label>
+          <input v-model="editForm.date_sworn_to_court" type="date" class="input-field" />
+        </div>
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="editForm.notes" rows="3" class="input-field" placeholder="Declaration notes..." />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" @click="showEditModal = false" :disabled="isSavingEdit" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleSaveEdit" :disabled="isSavingEdit" class="btn-primary">
+          {{ isSavingEdit ? 'Saving...' : 'Save Changes' }}
+        </button>
+      </template>
+    </Modal>
 
     <!-- Void Declaration Modal -->
     <Modal v-model="showVoidModal" title="Void Declaration" size="md">

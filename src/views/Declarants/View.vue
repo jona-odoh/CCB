@@ -50,6 +50,10 @@ const showVoidModal = ref(false);
 const voidingDecl = ref(null);
 const voidReason = ref('');
 const isVoiding = ref(false);
+const showEditDeclModal = ref(false);
+const editingDecl = ref(null);
+const editDeclForm = ref({ date_sworn_to_court: '', notes: '' });
+const isSavingDeclEdit = ref(false);
 const showVerifyModal = ref(false);
 const isVerifying = ref(false);
 const verifyForm = ref({
@@ -65,6 +69,7 @@ const receiveForm = ref({
   form_serial_number: '',
   date_issued: '',
   date_submitted: new Date().toISOString().slice(0, 10),
+  date_sworn_to_court: '',
   notes: '',
   copies: 1,
 });
@@ -134,10 +139,50 @@ function openReceiveModal() {
     form_serial_number: '',
     date_issued: '',
     date_submitted: new Date().toISOString().slice(0, 10),
+    date_sworn_to_court: '',
     notes: '',
     copies: 1,
   };
   showReceiveModal.value = true;
+}
+
+function openEditDeclModal(decl) {
+  editingDecl.value = decl;
+  editDeclForm.value = {
+    date_sworn_to_court: decl.date_sworn_to_court || '',
+    notes: decl.notes || '',
+  };
+  showEditDeclModal.value = true;
+}
+
+async function handleSaveDeclEdit() {
+  if (!editingDecl.value || isSavingDeclEdit.value) return;
+  isSavingDeclEdit.value = true;
+  try {
+    const now = db.nowISO();
+    await db.execute(
+      `UPDATE declarations SET date_sworn_to_court = ?, notes = ?, updated_at = ? WHERE id = ?`,
+      [
+        editDeclForm.value.date_sworn_to_court || null,
+        editDeclForm.value.notes || '',
+        now,
+        editingDecl.value.id,
+      ]
+    );
+    await audit.update('declaration', editingDecl.value.id, {
+      date_sworn_to_court: editDeclForm.value.date_sworn_to_court || null,
+      notes: editDeclForm.value.notes || '',
+    });
+    showEditDeclModal.value = false;
+    editingDecl.value = null;
+    toast.success('Declaration updated');
+    await loadDeclarant();
+  } catch (error) {
+    console.error('Failed to update declaration:', error);
+    toast.error('Failed to update declaration: ' + String(error?.message || error));
+  } finally {
+    isSavingDeclEdit.value = false;
+  }
 }
 
 function openVoidModal(decl) {
@@ -168,7 +213,7 @@ async function handleRecordVerification() {
       },
     });
     showVerifyModal.value = false;
-    toast.success(`Verification recorded (${formatStatusLabel(verifyForm.value.result)}). Next verification due: ${formatDate(res.next_verification_due)}`);
+    toast.success(`Asset verification recorded (${formatStatusLabel(verifyForm.value.result)}). Next verification: ${formatDate(res.next_verification_due)}`);
     await loadDeclarant();
   } catch (error) {
     console.error('Failed to record verification:', error);
@@ -226,6 +271,7 @@ async function handleReceiveDeclaration() {
         form_serial_number: receiveForm.value.form_serial_number || '',
         date_issued: receiveForm.value.date_issued || '',
         date_submitted: receiveForm.value.date_submitted,
+        date_sworn_to_court: receiveForm.value.date_sworn_to_court || null,
         copies: Number(receiveForm.value.copies) || 1,
         notes: receiveForm.value.notes || '',
         received_by_user_id: authStore.user?.id || null,
@@ -375,7 +421,10 @@ onMounted(() => {
           <div>
             <h1 class="text-2xl font-bold text-text-primary">{{ declarant.full_name }}</h1>
             <p class="text-text-secondary">{{ declarant.organization_name }}</p>
-            <div class="flex items-center gap-3 mt-2 text-sm">
+            <div class="flex flex-wrap items-center gap-3 mt-2 text-sm">
+              <span v-if="declarant.registration_no" class="px-2 py-0.5 rounded text-xs font-mono font-medium bg-green-50 text-primary border border-green-200">
+                Reg No: {{ declarant.registration_no }}
+              </span>
               <span v-if="declarant.staff_id" class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">
                 Staff ID: {{ declarant.staff_id }}
               </span>
@@ -441,8 +490,11 @@ onMounted(() => {
       </div>
 
       <div class="card p-4">
-        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Department</p>
-        <p class="text-text-primary mt-2">{{ declarant.department || 'Not specified' }}</p>
+        <p class="text-xs font-medium text-text-secondary uppercase tracking-wider">Department &amp; Remarks</p>
+        <p class="text-text-primary mt-2 text-sm">{{ declarant.department || 'Not specified' }}</p>
+        <p v-if="declarant.remarks" class="text-xs text-text-secondary mt-2 border-t border-border pt-2">
+          <span class="font-medium text-text-primary">Remarks:</span> {{ declarant.remarks }}
+        </p>
       </div>
     </div>
 
@@ -458,21 +510,22 @@ onMounted(() => {
               <th>Reference No</th>
               <th>Type</th>
               <th>Date Submitted</th>
+              <th>Date Sworn to Court</th>
               <th>Received By</th>
               <th>Verification</th>
               <th>Next Due</th>
-              <th class="w-24">Actions</th>
+              <th class="w-28">Actions</th>
             </tr>
           </thead>
           <tbody>
             <template v-if="isLoading">
               <tr v-for="i in 3" :key="i" class="animate-pulse">
-                <td colspan="7"><div class="h-12 bg-gray-100" /></td>
+                <td colspan="8"><div class="h-12 bg-gray-100" /></td>
               </tr>
             </template>
             <template v-else-if="declarations.length === 0">
               <tr>
-                <td colspan="7" class="px-4 py-8 text-center text-text-secondary">
+                <td colspan="8" class="px-4 py-8 text-center text-text-secondary">
                   <FileText class="w-12 h-12 mx-auto text-gray-300 mb-2" />
                   <p>No declarations yet</p>
                 </td>
@@ -491,6 +544,7 @@ onMounted(() => {
               </td>
               <td>{{ formatDeclarationType(decl.declaration_type) }}</td>
               <td>{{ formatDate(decl.date_submitted) }}</td>
+              <td>{{ formatDate(decl.date_sworn_to_court) }}</td>
               <td>{{ decl.received_by_name }}</td>
               <td>
                 <span v-if="decl.is_void" class="status-pill bg-red-100 text-red-700">Void</span>
@@ -508,6 +562,14 @@ onMounted(() => {
                     title="Reprint Slip"
                   >
                     <Eye class="w-4 h-4" />
+                  </button>
+                  <button
+                    v-if="canManage && !decl.is_void"
+                    class="btn-ghost p-1.5 text-text-secondary hover:text-blue-600"
+                    @click="openEditDeclModal(decl)"
+                    title="Edit Declaration Details"
+                  >
+                    <Edit class="w-4 h-4" />
                   </button>
                   <button
                     v-if="canVoid && !decl.is_void"
@@ -610,6 +672,11 @@ onMounted(() => {
             <input v-model="receiveForm.date_submitted" type="date" class="input-field" required />
           </div>
           <div>
+            <label class="label-field">Date Sworn to Court</label>
+            <input v-model="receiveForm.date_sworn_to_court" type="date" class="input-field" />
+            <p class="text-xs text-text-secondary mt-1">Date the declaration was sworn before a High Court / Commissioner for Oaths</p>
+          </div>
+          <div>
             <label class="label-field">Copies *</label>
             <input v-model.number="receiveForm.copies" type="number" class="input-field" min="1" max="10" required />
             <p class="text-xs text-text-secondary mt-1">Number of copies (1-10). Words printed: One (1) to Ten (10).</p>
@@ -652,6 +719,30 @@ onMounted(() => {
         <button type="submit" form="receive-form" :disabled="isReceiving" class="btn-primary">
           <Plus class="w-4 h-4 mr-1" />
           {{ isReceiving ? 'Submitting...' : (overrideDuplicate ? 'Override & Generate Slip' : 'Submit & Generate Slip') }}
+        </button>
+      </template>
+    </Modal>
+
+    <!-- Edit Declaration Modal -->
+    <Modal v-model="showEditDeclModal" title="Edit Declaration Details" size="md">
+      <div v-if="editingDecl" class="space-y-4">
+        <div class="p-3 bg-gray-50 border border-border rounded-lg text-sm">
+          <p class="font-mono font-medium text-primary">{{ editingDecl.reference_no || editingDecl.slip_number }}</p>
+          <p class="text-xs text-text-secondary mt-0.5">Submitted: {{ formatDate(editingDecl.date_submitted) }}</p>
+        </div>
+        <div>
+          <label class="label-field">Date Sworn to Court</label>
+          <input v-model="editDeclForm.date_sworn_to_court" type="date" class="input-field" />
+        </div>
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="editDeclForm.notes" rows="3" class="input-field" placeholder="Declaration notes..." />
+        </div>
+      </div>
+      <template #footer>
+        <button type="button" @click="showEditDeclModal = false" :disabled="isSavingDeclEdit" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleSaveDeclEdit" :disabled="isSavingDeclEdit" class="btn-primary">
+          {{ isSavingDeclEdit ? 'Saving...' : 'Save Changes' }}
         </button>
       </template>
     </Modal>
@@ -708,7 +799,7 @@ onMounted(() => {
 
         <p class="text-xs text-text-secondary">
           Verified Date: <strong>{{ formatDate(db.todayISO()) }}</strong> ·
-          Next Verification Due: <strong>{{ formatDate(db.addYears(db.todayISO(), 4)) }}</strong>
+          Next Verification Date: <strong>{{ formatDate(db.addYears(db.todayISO(), 4)) }}</strong>
         </p>
       </div>
       <template #footer>

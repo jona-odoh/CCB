@@ -470,19 +470,34 @@ pub async fn seed_dummy_data(
             ));
         }
 
+        let reg_no = format!("CCB/{}/{:04}", state_code, i + 1);
+        let remarks_pool = [
+            "Original sworn affidavit sighted and filed",
+            "Submitted within statutory period",
+            "Follow-up reminder issued via MDA desk officer",
+            "Promoted recently; updated rank verified",
+            "Cleared during routine compliance check",
+        ];
+        let remark: Option<&str> = if i % 3 == 0 {
+            Some(remarks_pool[(i / 3) % remarks_pool.len()])
+        } else {
+            None
+        };
+
         sqlx::query(
             "INSERT INTO declarants (
-                id, organization_id, full_name, staff_id, rank, grade_level,
+                id, organization_id, full_name, staff_id, registration_no, rank, grade_level,
                 department, phone, email, date_of_assumption, date_due_for_declaration,
-                declaration_cycle_year, status, notes, category, lga,
+                declaration_cycle_year, status, notes, remarks, category, lga,
                 last_verification_date, next_verification_due, verification_count,
                 is_dummy, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
         )
         .bind(&decl_id)
         .bind(org.id)
         .bind(&full_name)
         .bind(&staff_id)
+        .bind(&reg_no)
         .bind(rank)
         .bind(gl)
         .bind(dept)
@@ -493,6 +508,7 @@ pub async fn seed_dummy_data(
         .bind(cycle_year)
         .bind(status)
         .bind("Seeded test declarant")
+        .bind(remark)
         .bind(org.category)
         .bind(org.lga)
         .bind(last_verif_date.as_deref())
@@ -543,15 +559,16 @@ pub async fn seed_dummy_data(
                 org.category, state_code, org_seg, year2, seq_num
             );
             let sub_str = fmt_date(sub_date);
+            let sworn_str = fmt_date(sub_date - Duration::days(2 + (i as i64 % 4)));
             let dec_id = format!("dummy-dec-{:04}", decl_count + 1);
 
             sqlx::query(
                 "INSERT INTO declarations (
                     id, declarant_id, organization_id, declaration_type, form_serial_number,
                     slip_number, reference_no, copies, received_date, date_issued, date_submitted,
-                    received_by_user_id, received_by_name, verification_status, next_due_date,
+                    date_sworn_to_court, received_by_user_id, received_by_name, verification_status, next_due_date,
                     notes, is_void, is_dummy, created_at, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)",
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)",
             )
             .bind(&dec_id)
             .bind(&decl_id)
@@ -563,6 +580,7 @@ pub async fn seed_dummy_data(
             .bind(&sub_str)
             .bind(&sub_str)
             .bind(&sub_str)
+            .bind(&sworn_str)
             .bind(admin_id.as_deref())
             .bind(&admin_name)
             .bind(verif_status)

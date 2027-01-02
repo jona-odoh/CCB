@@ -293,7 +293,7 @@ onMounted(() => {
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
         <h1 class="text-2xl font-bold text-text-primary">Defaulters</h1>
-        <p class="text-text-secondary mt-1">Public officers who have not submitted their asset declaration</p>
+        <p class="text-text-secondary mt-1">Public officers who failed to submit their asset declaration (Defaulters = failed to submit; Declaration Due = 4-year redeclaration cycle approaching/overdue)</p>
       </div>
       <div class="flex flex-wrap gap-2">
         <button @click="exportDefaulters" class="btn-secondary flex items-center gap-2">
@@ -383,6 +383,8 @@ onMounted(() => {
     <!-- Table -->
     <div class="card">
       <DataTable
+        table-key="defaulters"
+        :locked-keys="['full_name', 'actions']"
         :columns="columns"
         :data="defaulters"
         :loading="isLoading"

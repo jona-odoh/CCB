@@ -47,6 +47,7 @@ struct ReceiveDeclarationInput {
     form_serial_number: Option<String>,
     date_issued: Option<String>,
     date_submitted: String,
+    date_sworn_to_court: Option<String>,
     copies: Option<i64>,
     notes: Option<String>,
     received_by_user_id: Option<String>,
@@ -625,9 +626,9 @@ async fn receive_declaration(
         "INSERT INTO declarations (
             id, declarant_id, organization_id, declaration_type, form_serial_number,
             slip_number, reference_no, copies, received_date, date_issued, date_submitted,
-            received_by_user_id, received_by_name,
+            date_sworn_to_court, received_by_user_id, received_by_name,
             verification_status, next_due_date, notes, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
     )
     .bind(&declaration_id)
     .bind(&input.declarant_id)
@@ -640,6 +641,13 @@ async fn receive_declaration(
     .bind(&input.date_submitted)
     .bind(input.date_issued.as_deref().unwrap_or(""))
     .bind(&input.date_submitted)
+    .bind(
+        input
+            .date_sworn_to_court
+            .as_deref()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty()),
+    )
     .bind(input.received_by_user_id.as_deref())
     .bind(input.received_by_name.as_deref().unwrap_or("System"))
     .bind(next_due_date.as_deref())
@@ -1134,6 +1142,12 @@ pub fn run() {
             version: 10,
             description: "dummy_data_tracking",
             sql: include_str!("../migrations/010_dummy_data.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 11,
+            description: "declarant_registration_remarks_and_sworn_date",
+            sql: include_str!("../migrations/011_declarant_columns.sql"),
             kind: MigrationKind::Up,
         },
     ];
