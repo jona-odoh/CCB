@@ -175,19 +175,49 @@ onMounted(() => {
               <Copy class="w-4 h-4" />
             </button>
           </div>
-          <p class="text-xs text-text-secondary mt-1">Share this with CCB HQ when requesting a license key</p>
+          <p class="text-xs text-text-secondary mt-1">Share this Machine ID with your software vendor when requesting a license key</p>
         </div>
 
         <div v-if="licenseState?.type === 'licensed' || licenseState?.type === 'grace'" class="p-4 bg-gray-50 rounded-lg">
           <p class="text-xs text-text-secondary uppercase tracking-wide mb-1">License Details</p>
           <div class="space-y-1 text-sm">
+            <div class="flex justify-between">
+              <span class="text-text-secondary">License ID:</span>
+              <span
+                v-if="licenseState.licenseId"
+                class="font-mono font-medium uppercase"
+                :title="licenseState.licenseId"
+              >{{ licenseState.licenseId.slice(0, 8) }}</span>
+              <span v-else class="px-1.5 py-0.5 rounded bg-gray-200 text-gray-700 text-xs font-medium">Legacy</span>
+            </div>
             <div class="flex justify-between"><span class="text-text-secondary">State:</span><span class="font-medium">{{ licenseState.state }}</span></div>
             <div class="flex justify-between"><span class="text-text-secondary">Office:</span><span class="font-medium">{{ licenseState.office }}</span></div>
             <div class="flex justify-between"><span class="text-text-secondary">Plan:</span><span class="font-medium capitalize">{{ licenseState.permanent ? 'Permanent' : licenseState.plan }}</span></div>
             <div v-if="licenseState.version" class="flex justify-between"><span class="text-text-secondary">Version:</span><span class="font-medium">{{ licenseState.version }}</span></div>
+            <div class="flex justify-between">
+              <span class="text-text-secondary">Machine:</span>
+              <span class="font-mono text-xs font-medium" :class="licenseState.machineBound ? 'text-text-primary' : 'text-amber-700'">
+                {{ licenseState.machineBound ? licenseState.machineId : 'Not bound' }}
+              </span>
+            </div>
             <div class="flex justify-between"><span class="text-text-secondary">Issued:</span><span class="font-medium">{{ formatDate(licenseState.issued) }}</span></div>
             <div class="flex justify-between"><span class="text-text-secondary">Expires:</span><span class="font-medium" :class="licenseState.permanent ? 'text-green-700' : ''">{{ licenseState.permanent ? 'Never' : formatDate(licenseState.expiry) }}</span></div>
             <div v-if="!licenseState.permanent" class="flex justify-between"><span class="text-text-secondary">Days Left:</span><span class="font-medium" :class="licenseState.daysRemaining <= 14 ? 'text-amber-600' : 'text-green-600'">{{ licenseState.daysRemaining }} days</span></div>
+          </div>
+        </div>
+
+        <div v-else-if="licenseState?.type === 'invalid'" class="p-4 bg-red-50 border border-red-200 rounded-lg">
+          <p class="text-xs text-red-700 font-semibold uppercase tracking-wide mb-1">
+            {{ licenseState.stateMismatch ? 'License State Mismatch' : 'Invalid License' }}
+          </p>
+          <p class="text-sm text-red-800 font-medium mb-2">{{ licenseState.bannerMessage }}</p>
+          <div class="space-y-1 text-xs text-red-900">
+            <div v-if="licenseState.state" class="flex justify-between"><span>License State:</span><span class="font-semibold">{{ licenseState.state }}</span></div>
+            <div v-if="licenseState.expectedState" class="flex justify-between"><span>App State:</span><span class="font-semibold">{{ licenseState.expectedState }}</span></div>
+            <div class="flex justify-between">
+              <span>License ID:</span>
+              <span class="font-mono">{{ licenseState.licenseId ? licenseState.licenseId.slice(0, 8).toUpperCase() : 'Legacy' }}</span>
+            </div>
           </div>
         </div>
 
@@ -218,7 +248,7 @@ onMounted(() => {
 
         <template v-else>
         <p class="text-sm text-text-secondary mb-4">
-          Enter the license key provided by CCB Headquarters, or import a license file (.txt / .lic).
+          Enter the license key provided by your software vendor, or import a license file (.txt / .lic).
         </p>
 
         <!-- Success Message -->
@@ -288,8 +318,17 @@ onMounted(() => {
         <div>
           <h3 class="font-semibold text-red-800">Read-Only Mode Active</h3>
           <p class="text-sm text-red-700 mt-1">
-            Your license has expired. You can still <strong>view, search, print slips/reports, export, and backup</strong> data.
-            The following actions are blocked until you renew:
+            <template v-if="licenseState?.stateMismatch">
+              {{ licenseState.bannerMessage }}
+            </template>
+            <template v-else-if="licenseState?.type === 'invalid'">
+              Your stored license is invalid.
+            </template>
+            <template v-else>
+              Your license has expired.
+            </template>
+            You can still <strong>view, search, print slips/reports, export, and backup</strong> data.
+            The following actions are blocked until you activate a valid license:
           </p>
           <ul class="text-sm text-red-700 mt-2 list-disc list-inside space-y-1">
             <li>Add/edit organizations, declarants, declarations</li>
@@ -309,7 +348,7 @@ onMounted(() => {
         <AlertCircle class="w-5 h-5 text-amber-600 flex-shrink-0" />
         <div>
           <p class="font-medium text-amber-800">{{ licenseState.bannerMessage }}</p>
-          <p class="text-sm text-amber-700 mt-1">Contact CCB Headquarters to obtain your license key before the trial expires.</p>
+          <p class="text-sm text-amber-700 mt-1">Contact your software vendor to obtain your license key before the trial expires.</p>
         </div>
       </div>
     </div>

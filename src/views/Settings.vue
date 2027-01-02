@@ -50,6 +50,13 @@ const officeSettings = ref({
   office_phone: DEFAULT_SLIP_HEADER.office_phone,
   office_email: DEFAULT_SLIP_HEADER.office_email,
 });
+const originalStateCode = ref('');
+const showStateChangeConfirm = ref(false);
+const stateChangeConfirmText = ref('');
+const hasActiveLicense = computed(() =>
+  licenseStore.state?.type === 'licensed' || licenseStore.state?.type === 'grace'
+);
+const canEditStateCode = computed(() => !hasActiveLicense.value || authStore.isDirector);
 
 // Issuing Authority Settings
 const issuingSettings = ref({
@@ -149,6 +156,7 @@ async function loadData() {
     officeSettings.value.state_code = getStateCode(officeSettings.value.state_name);
     await settingsStore.updateSetting('state_code', officeSettings.value.state_code);
   }
+  originalStateCode.value = String(officeSettings.value.state_code || '').trim().toUpperCase();
 
   issuingSettings.value = {
     issuing_authority_name: s.issuing_authority_name || '',
@@ -265,11 +273,42 @@ watch(() => activeTab.value, (newTab) => {
 });
 
 async function saveOfficeSettings() {
+  const nextCode = String(officeSettings.value.state_code || '').trim().toUpperCase();
+  officeSettings.value.state_code = nextCode;
+
+  if (hasActiveLicense.value && nextCode !== originalStateCode.value) {
+    if (!authStore.isDirector) {
+      toast.error('Only the Director can change State Code while an active license exists.');
+      officeSettings.value.state_code = originalStateCode.value;
+      return;
+    }
+    stateChangeConfirmText.value = '';
+    showStateChangeConfirm.value = true;
+    return;
+  }
+
+  await commitOfficeSettings();
+}
+
+async function confirmStateCodeChange() {
+  const expected = String(officeSettings.value.state_code || '').trim().toUpperCase();
+  if (stateChangeConfirmText.value.trim().toUpperCase() !== expected) {
+    toast.error(`Please type ${expected} to confirm.`);
+    return;
+  }
+  showStateChangeConfirm.value = false;
+  stateChangeConfirmText.value = '';
+  await commitOfficeSettings();
+}
+
+async function commitOfficeSettings() {
   isSaving.value = true;
   try {
+    const cleanCode = String(officeSettings.value.state_code || '').trim().toUpperCase();
+    officeSettings.value.state_code = cleanCode;
     const success = await settingsStore.updateMultiple({
       state_name: officeSettings.value.state_name,
-      state_code: officeSettings.value.state_code,
+      state_code: cleanCode,
       office_name: officeSettings.value.office_name,
       office_address_line1: officeSettings.value.office_address_line1,
       office_address_line2: officeSettings.value.office_address_line2,
@@ -277,8 +316,14 @@ async function saveOfficeSettings() {
       office_email: officeSettings.value.office_email,
     });
     if (success) {
+      originalStateCode.value = cleanCode;
       await audit.update('settings', 'office', officeSettings.value);
-      toast.success('Office settings saved successfully');
+      await licenseStore.refresh();
+      if (licenseStore.state?.stateMismatch) {
+        toast.error('State code updated. Active license is now invalid due to state mismatch.');
+      } else {
+        toast.success('Office settings saved successfully');
+      }
     } else {
       toast.error('Failed to save office settings');
     }
@@ -727,8 +772,20 @@ onMounted(() => {
           </div>
           <div>
             <label class="label-field">State Code *</label>
-            <input v-model="officeSettings.state_code" type="text" class="input-field" required placeholder="e.g. LAG (3 letters)" maxlength="3" style="text-transform: uppercase" />
-            <p class="text-xs text-text-secondary mt-1">3-letter code for reference format (auto-derived from State Name if empty)</p>
+            <input
+              v-model="officeSettings.state_code"
+              type="text"
+              class="input-field"
+              :disabled="!canEditStateCode"
+              required
+              placeholder="e.g. LAG (3 letters)"
+              maxlength="3"
+              style="text-transform: uppercase"
+            />
+            <p v-if="!canEditStateCode" class="text-xs text-amber-700 mt-1">
+              Only the Director can change State Code while an active license exists.
+            </p>
+            <p v-else class="text-xs text-text-secondary mt-1">3-letter code for reference format (auto-derived from State Name if empty)</p>
           </div>
           <div>
             <label class="label-field">Office Name *</label>
@@ -1400,5 +1457,46 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- Confirm State Code Change Modal (Director only when active license exists) -->
+    <Modal :show="showStateChangeConfirm" title="Confirm State Code Change" @close="showStateChangeConfirm = false">
+      <div class="space-y-4">
+        <div class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-sm flex items-start gap-2">
+          <AlertTriangle class="w-5 h-5 flex-shrink-0 mt-0.5 text-red-600" />
+          <div>
+            <p class="font-semibold">Warning: Active License Will Become Invalid</p>
+            <p class="mt-1">
+              Changing State Code from <strong>{{ originalStateCode }}</strong> to
+              <strong>{{ officeSettings.state_code }}</strong> will immediately invalidate your active license and place the app in Read-Only mode until a valid license for
+              <strong>{{ officeSettings.state_code }}</strong> is activated.
+            </p>
+          </div>
+        </div>
+
+        <div>
+          <label class="label-field">
+            Type <strong>{{ officeSettings.state_code }}</strong> to confirm this change:
+          </label>
+          <input
+            v-model="stateChangeConfirmText"
+            type="text"
+            class="input-field uppercase font-mono"
+            :placeholder="officeSettings.state_code"
+          />
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" class="btn-secondary" @click="showStateChangeConfirm = false">Cancel</button>
+          <button
+            type="button"
+            class="btn-primary bg-red-700 hover:bg-red-800"
+            :disabled="stateChangeConfirmText.trim().toUpperCase() !== String(officeSettings.state_code || '').trim().toUpperCase()"
+            @click="confirmStateCodeChange"
+          >
+            Confirm &amp; Change State Code
+          </button>
+        </div>
+      </div>
+    </Modal>
   </div>
 </template>

@@ -5,7 +5,7 @@ import { db } from './db';
 const CATEGORIES = ['LGPO', 'SPO', 'FPO'];
 
 // State code map - 36 states + FCT
-const STATE_CODE_MAP = {
+export const STATE_CODE_MAP = {
   'Abia': 'ABI', 'Adamawa': 'ADA', 'Akwa Ibom': 'AKW', 'Anambra': 'ANA',
   'Bauchi': 'BAU', 'Bayelsa': 'BAY', 'Benue': 'BEN', 'Borno': 'BOR',
   'Cross River': 'CRS', 'Delta': 'DEL', 'Ebonyi': 'EBO', 'Edo': 'EDO',
@@ -17,6 +17,18 @@ const STATE_CODE_MAP = {
   'Plateau': 'PLA', 'Rivers': 'RIV', 'Sokoto': 'SOK', 'Taraba': 'TAR',
   'Yobe': 'YOB', 'Zamfara': 'ZAM'
 };
+
+const CODE_TO_STATE_NAME = {};
+for (const [name, code] of Object.entries(STATE_CODE_MAP)) {
+  if (!CODE_TO_STATE_NAME[code] || name === 'FCT Abuja') {
+    CODE_TO_STATE_NAME[code] = name;
+  }
+}
+
+export function getStateNameByCode(code) {
+  if (!code) return '';
+  return CODE_TO_STATE_NAME[String(code).trim().toUpperCase()] || '';
+}
 
 export function getStateCode(stateName) {
   if (!stateName) return '';

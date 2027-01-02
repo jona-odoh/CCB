@@ -53,8 +53,9 @@ function dismissBackupReminder() {
 
 const showLicenseBanner = computed(() => {
   const st = licenseStore.state;
-  if (!st || st.permanent) return false;
+  if (!st) return false;
   if (st.readOnly || st.type === 'grace' || st.type === 'expired' || st.type === 'invalid') return true;
+  if (st.permanent) return false;
   if (st.type === 'licensed' && st.daysRemaining <= 30) return true;
   if (st.type === 'trial' && st.daysRemaining <= 7) return true;
   return false;

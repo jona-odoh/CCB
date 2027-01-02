@@ -108,12 +108,16 @@ async function cmdIssueLicense(args) {
   const expiry = formatDate(addDays(now, days));
 
   const payload = {
-    state,
+    license_id: crypto.randomUUID(),
+    product_id: 'ccb',
+    state: String(state).trim().toUpperCase(),
     office,
     issued,
     expiry,
-    machine_id: machineId,
+    machine_id: machineId || null,
     plan,
+    permanent: false,
+    version: '1.x',
   };
 
   const payloadJson = JSON.stringify(payload);
@@ -121,7 +125,9 @@ async function cmdIssueLicense(args) {
   const licenseKey = `${base64UrlEncode(Buffer.from(payloadJson, 'utf8'))}.${base64UrlEncode(signature)}`;
 
   console.log('License key issued:');
-  console.log(`  State:      ${state}`);
+  console.log(`  License ID: ${payload.license_id}`);
+  console.log(`  Product ID: ${payload.product_id}`);
+  console.log(`  State:      ${payload.state}`);
   console.log(`  Office:     ${office}`);
   console.log(`  Plan:       ${plan}`);
   console.log(`  Issued:     ${issued}`);
@@ -162,7 +168,13 @@ async function cmdRenewLicense(args) {
   const baseDate = currentExpiry > now ? currentExpiry : now;
   const newExpiry = formatDate(addDays(baseDate, days));
 
-  const newPayload = { ...payload, issued: formatDate(now), expiry: newExpiry };
+  const newPayload = {
+    ...payload,
+    license_id: crypto.randomUUID(),
+    product_id: payload.product_id || 'ccb',
+    issued: formatDate(now),
+    expiry: newExpiry,
+  };
   const newPayloadJson = JSON.stringify(newPayload);
   const signature = signPayload(newPayloadJson, privateKeyPem);
   const newLicenseKey = `${base64UrlEncode(Buffer.from(newPayloadJson, 'utf8'))}.${base64UrlEncode(signature)}`;
@@ -224,6 +236,8 @@ async function cmdVerifyLicense(args) {
   );
 
   console.log('License Verification:');
+  console.log(`  License ID:       ${payload.license_id || 'Legacy (none)'}`);
+  console.log(`  Product ID:       ${payload.product_id || 'Legacy (none)'}`);
   console.log(`  State:            ${payload.state}`);
   console.log(`  Office:           ${payload.office}`);
   console.log(`  Plan:             ${payload.plan}`);
