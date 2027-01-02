@@ -105,13 +105,22 @@ class DatabaseService {
   }
 
   static todayISO() {
-    return new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
   }
 
   static addYears(dateStr, years) {
-    const date = new Date(dateStr + 'T00:00:00');
-    date.setFullYear(date.getFullYear() + years);
-    return date.toISOString().slice(0, 10);
+    if (!dateStr) return '';
+    const parts = String(dateStr).slice(0, 10).split('-').map(Number);
+    if (parts.length !== 3 || parts.some(Number.isNaN)) return dateStr;
+    const [y, m, d] = parts;
+    const targetY = y + Number(years);
+    const maxDay = new Date(targetY, m, 0).getDate();
+    const clampedD = Math.min(d, maxDay);
+    return `${targetY}-${String(m).padStart(2, '0')}-${String(clampedD).padStart(2, '0')}`;
   }
 }
 

@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
+import { invoke } from '@tauri-apps/api/core';
 import { useAuthStore } from '@/stores/auth';
 import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
@@ -49,6 +50,7 @@ const availableLgas = ref([]);
 
 const showVerifyModal = ref(false);
 const verifyingDeclarant = ref(null);
+const isVerifying = ref(false);
 const verifyForm = ref({
   result: 'verified',
   notes: '',
@@ -101,6 +103,7 @@ async function loadData() {
           SELECT MAX(date_submitted)
           FROM declarations decl
           WHERE decl.declarant_id = d.id
+            AND COALESCE(decl.is_void, 0) = 0
         ) as last_declaration_date
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
@@ -109,23 +112,45 @@ async function loadData() {
     `;
     const params = [];
 
-    // Handle declarant ID filter from route query
-    if (route.query.declarant) {
-      sql += ` AND d.id = ?`;
-      params.push(route.query.declarant);
-    } else {
-      if (searchQuery.value) {
-        sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ? OR o.name LIKE ?)`;
-        params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
-      }
-      if (orgFilter.value) {
-        sql += ` AND d.organization_id = ?`;
-        params.push(orgFilter.value);
-      }
-      if (cycleFilter.value) {
-        sql += ` AND d.declaration_cycle_year = ?`;
-        params.push(cycleFilter.value);
-      }
+    // Strict due-only condition (search and filters always operate strictly within the due set)
+    sql += `
+      AND (
+        (d.next_verification_due IS NOT NULL AND d.next_verification_due != '' AND d.next_verification_due <= date('now'))
+        OR (
+          (d.next_verification_due IS NULL OR d.next_verification_due = '')
+          AND d.last_verification_date IS NOT NULL
+          AND d.last_verification_date != ''
+          AND date(d.last_verification_date, '+4 years') <= date('now')
+        )
+        OR (
+          (d.next_verification_due IS NULL OR d.next_verification_due = '')
+          AND (d.last_verification_date IS NULL OR d.last_verification_date = '')
+          AND EXISTS (
+            SELECT 1 FROM declarations dec_v
+            WHERE dec_v.declarant_id = d.id
+              AND COALESCE(dec_v.is_void, 0) = 0
+              AND date(dec_v.date_submitted, '+4 years') <= date('now')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM declarations dec_r
+            WHERE dec_r.declarant_id = d.id
+              AND COALESCE(dec_r.is_void, 0) = 0
+              AND date(dec_r.date_submitted, '+4 years') > date('now')
+          )
+        )
+      )
+    `;
+    if (searchQuery.value) {
+      sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ? OR o.name LIKE ?)`;
+      params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+    }
+    if (orgFilter.value) {
+      sql += ` AND d.organization_id = ?`;
+      params.push(orgFilter.value);
+    }
+    if (cycleFilter.value) {
+      sql += ` AND d.declaration_cycle_year = ?`;
+      params.push(cycleFilter.value);
     }
     if (categoryFilter.value) {
       sql += ` AND o.category = ?`;
@@ -204,71 +229,31 @@ function openVerifyModal(declarant) {
 }
 
 async function handleVerify() {
-  if (!verifyingDeclarant.value) return;
-
-  const now = db.nowISO();
-  const today = db.todayISO();
-  const nextDue = db.addYears(today, 4);
+  if (!verifyingDeclarant.value || isVerifying.value) return;
+  isVerifying.value = true;
 
   try {
-    await db.transaction([
-      // Insert verification record
-      {
-        sql: `INSERT INTO verifications (
-          id, declarant_id, verified_date, verified_by_user_id, verified_by_name,
-          result, notes, next_due_date, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [
-          globalThis.crypto.randomUUID(),
-          verifyingDeclarant.value.id,
-          today,
-          authStore.userId,
-          authStore.user?.full_name || 'System',
-          verifyForm.value.result,
-          verifyForm.value.notes,
-          nextDue,
-          now,
-          now,
-        ],
+    const res = await invoke('record_verification', {
+      input: {
+        declarant_id: verifyingDeclarant.value.id,
+        result: verifyForm.value.result,
+        notes: verifyForm.value.notes || '',
+        verified_date: db.todayISO(),
+        verified_by_user_id: authStore.user?.id || null,
+        verified_by_name: authStore.user?.full_name || 'System',
+        user_role: authStore.userRole,
       },
-      // Update declarant
-      {
-        sql: `UPDATE declarants SET
-          last_verification_date = ?,
-          next_verification_due = ?,
-          verification_count = verification_count + 1,
-          status = ?,
-          updated_at = ?
-        WHERE id = ?`,
-        params: [
-          today,
-          nextDue,
-          verifyForm.value.result === 'verified' ? 'verified' : verifyForm.value.result,
-          now,
-          verifyingDeclarant.value.id,
-        ],
-      },
-      // Audit log
-      {
-        sql: `INSERT INTO audit_logs (id, user_id, user_name, action, entity, entity_id, details, created_at)
-          VALUES (?, ?, ?, 'verify', 'declarant', ?, ?, ?)`,
-        params: [
-          globalThis.crypto.randomUUID(),
-          authStore.userId,
-          authStore.user?.full_name || 'System',
-          verifyingDeclarant.value.id,
-          JSON.stringify({ result: verifyForm.value.result, notes: verifyForm.value.notes }),
-          now,
-        ],
-      },
-    ]);
+    });
 
     showVerifyModal.value = false;
     verifyingDeclarant.value = null;
+    toast.success(`Verification recorded (${formatStatusLabel(verifyForm.value.result)}). Next verification due: ${formatDate(res.next_verification_due)}`);
     await loadData();
   } catch (error) {
     console.error('Failed to verify declarant:', error);
     toast.error('Failed to verify declarant: ' + String(error?.message || error));
+  } finally {
+    isVerifying.value = false;
   }
 }
 
@@ -407,11 +392,28 @@ function getOverdueClass(row) {
 }
 
 onMounted(async () => {
-  // Check for pre-filter from declarant view
-  if (route.query.declarant) {
-    searchQuery.value = route.query.declarant;
-  }
   await loadData();
+
+  // Direct ?declarant=<id> opens verify modal without adding a non-due declarant to the due list or counts
+  if (route.query.declarant && canManage.value) {
+    const targetId = String(route.query.declarant);
+    try {
+      const target = await db.selectOne(
+        `SELECT d.*, o.name as organization_name
+         FROM declarants d
+         JOIN organizations o ON o.id = d.organization_id
+         WHERE d.id = ? AND d.deleted_at IS NULL`,
+        [targetId]
+      );
+      if (target) {
+        openVerifyModal(target);
+      }
+    } catch (err) {
+      console.error('Failed to load declarant for verification:', err);
+    } finally {
+      router.replace({ name: 'VerificationDue', query: {} });
+    }
+  }
 });
 </script>
 
@@ -623,10 +625,10 @@ onMounted(async () => {
       </div>
 
       <template #footer>
-        <button type="button" @click="showVerifyModal = false" class="btn-secondary">Cancel</button>
-        <button type="button" @click="handleVerify" class="btn-primary" :disabled="!verifyingDeclarant">
+        <button type="button" @click="showVerifyModal = false" :disabled="isVerifying" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleVerify" class="btn-primary" :disabled="!verifyingDeclarant || isVerifying">
           <UserCheck class="w-4 h-4 mr-1" />
-          Record Verification
+          {{ isVerifying ? 'Saving...' : 'Save Verification' }}
         </button>
       </template>
     </Modal>

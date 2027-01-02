@@ -72,6 +72,25 @@ struct VoidDeclarationResult {
     declarant_status: String,
 }
 
+#[derive(Deserialize)]
+struct RecordVerificationInput {
+    declarant_id: String,
+    result: String,
+    notes: Option<String>,
+    verified_date: Option<String>,
+    verified_by_user_id: Option<String>,
+    verified_by_name: Option<String>,
+    user_role: Option<String>,
+}
+
+#[derive(Serialize)]
+struct RecordVerificationResult {
+    verification_id: String,
+    verified_date: String,
+    next_verification_due: String,
+    declaration_verification_status: String,
+}
+
 #[derive(Serialize)]
 struct ReceiveDeclarationResult {
     declaration_id: String,
@@ -283,6 +302,46 @@ async fn repair_orphaned_submitted_declarants(app: &tauri::AppHandle) {
         }
         Err(e) => {
             eprintln!("[data-repair] Failed to check orphaned declarant statuses: {e}");
+        }
+    }
+
+    // Also sync any pending declarations whose declarant has a verification on/after declaration date
+    match sqlx::query(
+        "UPDATE declarations
+         SET verification_status = COALESCE(
+               (SELECT CASE WHEN v.result = 'queried' THEN 'queried' ELSE 'verified' END
+                FROM verifications v
+                WHERE v.declarant_id = declarations.declarant_id
+                  AND v.verified_date >= declarations.date_submitted
+                ORDER BY v.verified_date DESC, v.created_at DESC
+                LIMIT 1),
+               verification_status
+             ),
+             updated_at = ?
+         WHERE COALESCE(is_void, 0) = 0
+           AND verification_status = 'pending'
+           AND EXISTS (
+             SELECT 1 FROM verifications v
+             WHERE v.declarant_id = declarations.declarant_id
+               AND v.verified_date >= declarations.date_submitted
+           )",
+    )
+    .bind(&now)
+    .execute(&mut conn)
+    .await
+    {
+        Ok(res) => {
+            let count = res.rows_affected();
+            if count > 0 {
+                eprintln!(
+                    "[data-repair] Synced {count} pending declaration(s) with existing verification records"
+                );
+            } else {
+                eprintln!("[data-repair] Verified declaration statuses: 0 out-of-sync pending records found");
+            }
+        }
+        Err(e) => {
+            eprintln!("[data-repair] Failed to sync declaration verification statuses: {e}");
         }
     }
 }
@@ -591,14 +650,16 @@ async fn receive_declaration(
     .await
     .map_err(|e| format!("Failed to insert declaration: {e}"))?;
 
-    // 8. Update declarant status (and next due date if applicable)
+    // 8. Update declarant status, next declaration due, and reset verification clock
     sqlx::query(
         "UPDATE declarants
          SET status = 'submitted',
              date_due_for_declaration = COALESCE(?, date_due_for_declaration),
+             next_verification_due = COALESCE(?, next_verification_due),
              updated_at = ?
          WHERE id = ?",
     )
+    .bind(next_due_date.as_deref())
     .bind(next_due_date.as_deref())
     .bind(&now)
     .bind(&input.declarant_id)
@@ -796,6 +857,142 @@ async fn void_declaration(
     })
 }
 
+/// Atomically records a 4-year verification on a single SQLite connection:
+/// inserts into verifications, updates declarant verification dates/status (preserving declaration due date),
+/// syncs the latest active declaration's verification_status, and writes an audit log.
+#[tauri::command]
+async fn record_verification(
+    app: tauri::AppHandle,
+    input: RecordVerificationInput,
+) -> Result<RecordVerificationResult, String> {
+    let role = input.user_role.as_deref().unwrap_or("");
+    if !matches!(role, "director" | "admin" | "verification") {
+        return Err("Only Director, Admin, or Verification Officer can record a verification.".to_string());
+    }
+
+    let result_val = input.result.trim().to_lowercase();
+    if !matches!(result_val.as_str(), "verified" | "queried" | "cleared") {
+        return Err(format!("Invalid verification result '{result_val}'"));
+    }
+
+    let verified_date = input
+        .verified_date
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| Local::now().format("%Y-%m-%d").to_string());
+    let next_verif_due = add_years_iso(&verified_date, 4)?;
+    let now = now_iso();
+    let verification_id = Uuid::new_v4().to_string();
+
+    // Map verification result to declarations.verification_status CHECK ('pending','verified','queried')
+    let decl_verif_status = if result_val == "queried" {
+        "queried"
+    } else {
+        "verified"
+    };
+
+    let mut conn = open_sqlite_conn(&app).await?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("Failed to begin record_verification transaction: {e}"))?;
+
+    // 1. Insert verification history row
+    sqlx::query(
+        "INSERT INTO verifications (
+            id, declarant_id, verified_date, verified_by_user_id, verified_by_name,
+            result, notes, next_due_date, is_dummy, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+    )
+    .bind(&verification_id)
+    .bind(&input.declarant_id)
+    .bind(&verified_date)
+    .bind(input.verified_by_user_id.as_deref())
+    .bind(input.verified_by_name.as_deref().unwrap_or("System"))
+    .bind(&result_val)
+    .bind(input.notes.as_deref().unwrap_or(""))
+    .bind(&next_verif_due)
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to insert verification record: {e}"))?;
+
+    // 2. Update declarant verification tracking & status (does NOT overwrite date_due_for_declaration)
+    sqlx::query(
+        "UPDATE declarants
+         SET last_verification_date = ?,
+             next_verification_due = ?,
+             verification_count = COALESCE(verification_count, 0) + 1,
+             status = ?,
+             updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(&verified_date)
+    .bind(&next_verif_due)
+    .bind(&result_val)
+    .bind(&now)
+    .bind(&input.declarant_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to update declarant verification status: {e}"))?;
+
+    // 3. Sync latest active declaration's verification_status in the same transaction
+    sqlx::query(
+        "UPDATE declarations
+         SET verification_status = ?,
+             updated_at = ?
+         WHERE id = (
+           SELECT id FROM declarations
+           WHERE declarant_id = ? AND COALESCE(is_void, 0) = 0
+           ORDER BY date_submitted DESC, created_at DESC
+           LIMIT 1
+         )",
+    )
+    .bind(decl_verif_status)
+    .bind(&now)
+    .bind(&input.declarant_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to sync declaration verification_status: {e}"))?;
+
+    // 4. Audit log
+    let audit_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "verification_id": verification_id,
+        "result": result_val,
+        "declaration_verification_status": decl_verif_status,
+        "verified_date": verified_date,
+        "next_verification_due": next_verif_due,
+        "notes": input.notes.as_deref().unwrap_or(""),
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO audit_logs (id, user_id, user_name, action, entity, entity_id, details, created_at)
+         VALUES (?, ?, ?, 'verify', 'declarant', ?, ?, ?)",
+    )
+    .bind(&audit_id)
+    .bind(input.verified_by_user_id.as_deref())
+    .bind(input.verified_by_name.as_deref().unwrap_or("System"))
+    .bind(&input.declarant_id)
+    .bind(&details)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to write verification audit log: {e}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("Failed to commit record_verification transaction: {e}"))?;
+
+    Ok(RecordVerificationResult {
+        verification_id,
+        verified_date,
+        next_verification_due: next_verif_due,
+        declaration_verification_status: decl_verif_status.to_string(),
+    })
+}
+
 #[tauri::command]
 fn get_db_info(app: tauri::AppHandle) -> Result<DbInfo, String> {
     let (db_path, _pending_path, backup_dir) = resolve_db_paths(&app)?;
@@ -968,6 +1165,7 @@ pub fn run() {
             execute_transaction,
             receive_declaration,
             void_declaration,
+            record_verification,
             seeder::get_dummy_data_status,
             seeder::seed_dummy_data,
             seeder::clear_dummy_data,

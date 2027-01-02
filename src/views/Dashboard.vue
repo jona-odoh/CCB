@@ -130,8 +130,31 @@ async function loadDashboardData() {
          JOIN organizations o ON o.id = d.organization_id
          WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
            AND d.status IN ('submitted', 'verified')
-           AND (d.next_verification_due IS NULL
-                OR d.next_verification_due <= date('now'))`
+           AND (
+             (d.next_verification_due IS NOT NULL AND d.next_verification_due != '' AND d.next_verification_due <= date('now'))
+             OR (
+               (d.next_verification_due IS NULL OR d.next_verification_due = '')
+               AND d.last_verification_date IS NOT NULL
+               AND d.last_verification_date != ''
+               AND date(d.last_verification_date, '+4 years') <= date('now')
+             )
+             OR (
+               (d.next_verification_due IS NULL OR d.next_verification_due = '')
+               AND (d.last_verification_date IS NULL OR d.last_verification_date = '')
+               AND EXISTS (
+                 SELECT 1 FROM declarations dec_v
+                 WHERE dec_v.declarant_id = d.id
+                   AND COALESCE(dec_v.is_void, 0) = 0
+                   AND date(dec_v.date_submitted, '+4 years') <= date('now')
+               )
+               AND NOT EXISTS (
+                 SELECT 1 FROM declarations dec_r
+                 WHERE dec_r.declarant_id = d.id
+                   AND COALESCE(dec_r.is_void, 0) = 0
+                   AND date(dec_r.date_submitted, '+4 years') > date('now')
+               )
+             )
+           )`
       ),
       db.selectOne(
         `SELECT COUNT(*) as count FROM visits

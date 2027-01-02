@@ -50,6 +50,12 @@ const showVoidModal = ref(false);
 const voidingDecl = ref(null);
 const voidReason = ref('');
 const isVoiding = ref(false);
+const showVerifyModal = ref(false);
+const isVerifying = ref(false);
+const verifyForm = ref({
+  result: 'verified',
+  notes: '',
+});
 const showSlipPreview = ref(false);
 const slipPreviewData = ref(null);
 const receiveForm = ref({
@@ -138,6 +144,38 @@ function openVoidModal(decl) {
   voidingDecl.value = decl;
   voidReason.value = '';
   showVoidModal.value = true;
+}
+
+function openVerifyModal() {
+  if (!declarant.value) return;
+  verifyForm.value = { result: 'verified', notes: '' };
+  showVerifyModal.value = true;
+}
+
+async function handleRecordVerification() {
+  if (!declarant.value || isVerifying.value) return;
+  isVerifying.value = true;
+  try {
+    const res = await invoke('record_verification', {
+      input: {
+        declarant_id: declarant.value.id,
+        result: verifyForm.value.result,
+        notes: verifyForm.value.notes || '',
+        verified_date: db.todayISO(),
+        verified_by_user_id: authStore.user?.id || null,
+        verified_by_name: authStore.user?.full_name || 'System',
+        user_role: authStore.userRole,
+      },
+    });
+    showVerifyModal.value = false;
+    toast.success(`Verification recorded (${formatStatusLabel(verifyForm.value.result)}). Next verification due: ${formatDate(res.next_verification_due)}`);
+    await loadDeclarant();
+  } catch (error) {
+    console.error('Failed to record verification:', error);
+    toast.error('Failed to record verification: ' + String(error?.message || error));
+  } finally {
+    isVerifying.value = false;
+  }
 }
 
 async function handleVoidDeclaration() {
@@ -358,7 +396,7 @@ onMounted(() => {
         </button>
         <button
           v-if="canVerify"
-          @click="router.push({ name: 'VerificationDue', query: { declarant: declarant.id } })"
+          @click="openVerifyModal"
           class="btn-secondary flex items-center gap-2"
           title="Record 4-Year Verification"
         >
@@ -492,6 +530,14 @@ onMounted(() => {
     <div v-if="declarant" class="card">
       <div class="p-4 border-b border-border flex items-center justify-between">
         <h2 class="text-lg font-semibold text-text-primary">Verification History ({{ verifications.length }})</h2>
+        <button
+          v-if="canVerify"
+          @click="openVerifyModal"
+          class="btn-secondary text-sm flex items-center gap-1.5"
+        >
+          <UserCheck class="w-4 h-4" />
+          Record Verification
+        </button>
       </div>
       <div class="overflow-x-auto">
         <table class="table">
@@ -635,6 +681,45 @@ onMounted(() => {
         </button>
       </template>
     </Modal>
+    <!-- Record Verification Modal -->
+    <Modal v-model="showVerifyModal" title="Record Verification" size="md">
+      <div v-if="declarant" class="space-y-4">
+        <div class="bg-gray-50 p-3.5 rounded-lg text-sm space-y-0.5">
+          <p class="font-semibold text-text-primary">{{ declarant.full_name }}</p>
+          <p class="text-text-secondary">{{ declarant.organization_name }}</p>
+          <p class="text-text-secondary">
+            Current Status: <span class="font-medium text-text-primary">{{ formatStatusLabel(declarant.status) }}</span>
+          </p>
+        </div>
+
+        <div>
+          <label class="label-field">Verification Result *</label>
+          <select v-model="verifyForm.result" class="input-field" required>
+            <option value="verified">Verified</option>
+            <option value="queried">Queried</option>
+            <option value="cleared">Cleared</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="label-field">Notes</label>
+          <textarea v-model="verifyForm.notes" rows="3" class="input-field" placeholder="Verification findings or remarks..." />
+        </div>
+
+        <p class="text-xs text-text-secondary">
+          Verified Date: <strong>{{ formatDate(db.todayISO()) }}</strong> ·
+          Next Verification Due: <strong>{{ formatDate(db.addYears(db.todayISO(), 4)) }}</strong>
+        </p>
+      </div>
+      <template #footer>
+        <button type="button" @click="showVerifyModal = false" :disabled="isVerifying" class="btn-secondary">Cancel</button>
+        <button type="button" @click="handleRecordVerification" :disabled="isVerifying" class="btn-primary flex items-center gap-1.5">
+          <UserCheck class="w-4 h-4" />
+          {{ isVerifying ? 'Saving...' : 'Save Verification' }}
+        </button>
+      </template>
+    </Modal>
+
     <!-- Slip Preview Modal -->
     <SlipPreview
       v-model="showSlipPreview"
