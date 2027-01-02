@@ -85,8 +85,19 @@ async function loadData() {
         ) as last_declaration_date
       FROM declarants d
       JOIN organizations o ON o.id = d.organization_id
-      WHERE (d.status = 'not_submitted' OR (d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration < date('now') AND NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND dec2.next_due_date >= date('now'))))
-        AND d.deleted_at IS NULL AND o.deleted_at IS NULL
+      WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+        AND d.date_due_for_declaration IS NOT NULL
+        AND d.date_due_for_declaration != ''
+        AND d.date_due_for_declaration <= date('now')
+        AND (
+          d.status = 'not_submitted'
+          OR NOT EXISTS (
+            SELECT 1 FROM declarations dec2
+            WHERE dec2.declarant_id = d.id
+              AND dec2.next_due_date IS NOT NULL
+              AND dec2.next_due_date > date('now')
+          )
+        )
     `;
     const params = [];
 
@@ -330,13 +341,13 @@ onMounted(() => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[200px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Search by name, staff ID, phone..."
+            placeholder="Name, staff ID..."
             class="input-field pl-10"
           />
         </div>

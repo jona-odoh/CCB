@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import { useLicenseStore } from '@/stores/license';
 import { toast } from '@/composables/useToast';
+import { formatTypeLabel } from '@/utils/labels';
 import DataTable from '@/components/DataTable.vue';
 import {
   Building2,
@@ -107,7 +108,21 @@ async function loadDashboardData() {
         [currentYear.toString()]
       ),
       db.selectOne(
-        `SELECT COUNT(*) as count FROM declarants WHERE status = 'not_submitted' AND deleted_at IS NULL`
+        `SELECT COUNT(*) as count FROM declarants d
+         JOIN organizations o ON o.id = d.organization_id
+         WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+           AND d.date_due_for_declaration IS NOT NULL
+           AND d.date_due_for_declaration != ''
+           AND d.date_due_for_declaration <= date('now')
+           AND (
+             d.status = 'not_submitted'
+             OR NOT EXISTS (
+               SELECT 1 FROM declarations dec2
+               WHERE dec2.declarant_id = d.id
+                 AND dec2.next_due_date IS NOT NULL
+                 AND dec2.next_due_date > date('now')
+             )
+           )`
       ),
       db.selectOne(
         `SELECT COUNT(*) as count FROM declarants d
@@ -540,7 +555,7 @@ onMounted(async () => {
               <td class="font-mono text-sm text-primary">{{ decl.reference_no }}</td>
               <td>{{ decl.declarant_name }}</td>
               <td class="hidden md:table-cell">{{ decl.organization_name }}</td>
-              <td class="capitalize">{{ decl.declaration_type }}</td>
+              <td>{{ formatTypeLabel(decl.declaration_type) }}</td>
               <td>{{ formatDate(decl.date_submitted) }}</td>
               <td>{{ decl.received_by_name }}</td>
               <td>

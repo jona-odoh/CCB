@@ -6,6 +6,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel } from '@/utils/labels';
 import Modal from '@/components/Modal.vue';
 import SlipPreview from '@/components/SlipPreview.vue';
 import router from '@/router';
@@ -312,7 +313,7 @@ onMounted(() => {
                 {{ declarant.rank || '—' }} / {{ declarant.grade_level || '—' }}
               </span>
               <span :class="['status-pill', getStatusClass(declarant.status)]">
-                {{ declarant.status.replace('_', ' ') }}
+                {{ formatStatusLabel(declarant.status) }}
               </span>
             </div>
           </div>
@@ -415,7 +416,7 @@ onMounted(() => {
               <td>{{ decl.received_by_name }}</td>
               <td>
                 <span :class="['status-pill', getVerificationStatusClass(decl.verification_status)]">
-                  {{ decl.verification_status }}
+                  {{ formatStatusLabel(decl.verification_status) }}
                 </span>
               </td>
               <td>{{ formatDate(decl.next_due_date) }}</td>
@@ -469,7 +470,7 @@ onMounted(() => {
                     :class="ver.result === 'verified' ? 'bg-status-verified-bg text-status-verified-text' :
                       ver.result === 'queried' ? 'bg-status-queried-bg text-status-queried-text' :
                       'bg-status-cleared-bg text-status-cleared-text'">
-                    {{ ver.result }}
+                    {{ formatStatusLabel(ver.result) }}
                   </span>
                 </td>
                 <td>{{ formatDate(ver.next_due_date) }}</td>

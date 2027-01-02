@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRouter, useRoute } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 import { useSettingsStore } from '@/stores/settings';
 import {
@@ -22,9 +22,18 @@ import {
 } from 'lucide-vue-next';
 
 const router = useRouter();
+const route = useRoute();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
 const isCollapsed = ref(false);
+
+function isNavActive(itemPath) {
+  const current = route.path;
+  if (itemPath === '/') {
+    return current === '/' || current === '/dashboard';
+  }
+  return current === itemPath || current.startsWith(itemPath + '/');
+}
 
 const navItems = computed(() => [
   { name: 'Dashboard', path: '/', icon: LayoutDashboard },
@@ -94,7 +103,7 @@ function logout() {
         :to="item.path"
         class="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all hover:bg-primary-light"
         :class="[
-          router.currentRoute.value.path.startsWith(item.path) ? 'bg-primary-light text-white' : 'text-green-100',
+          isNavActive(item.path) ? 'bg-primary-light text-white' : 'text-green-100',
           isCollapsed && 'justify-center'
         ]"
         :title="isCollapsed ? item.name : undefined"

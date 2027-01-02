@@ -6,6 +6,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel } from '@/utils/labels';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -619,13 +620,13 @@ onMounted(() => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[200px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Search by name, staff ID, phone..."
+            placeholder="Name, staff ID..."
             class="input-field pl-10"
           />
         </div>
@@ -690,7 +691,7 @@ onMounted(() => {
         </template>
         <template #status="{ row }">
           <span :class="['status-pill', getStatusClass(row.status)]">
-            {{ row.status.replace('_', ' ') }}
+            {{ formatStatusLabel(row.status) }}
           </span>
         </template>
         <template #actions="{ row }">

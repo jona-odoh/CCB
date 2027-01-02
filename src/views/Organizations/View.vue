@@ -6,6 +6,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel } from '@/utils/labels';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import router from '@/router';
@@ -337,7 +338,7 @@ onMounted(() => {
                 <td>{{ formatDate(decl.date_due_for_declaration) }}</td>
                 <td>
                   <span :class="['status-pill', getStatusClass(decl.status)]">
-                    {{ decl.status.replace('_', ' ') }}
+                    {{ formatStatusLabel(decl.status) }}
                   </span>
                 </td>
                 <td>

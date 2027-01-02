@@ -48,6 +48,7 @@ const showAddModal = ref(false);
 const showEditModal = ref(false);
 const showImportModal = ref(false);
 const editingOrg = ref(null);
+const editOrgDeclCount = ref(0);
 const showDeleteConfirm = ref(false);
 const orgToDelete = ref(null);
 
@@ -326,10 +327,24 @@ function openAddModal() {
   showAddModal.value = true;
 }
 
-function openEditModal(org) {
+async function openEditModal(org) {
   editingOrg.value = org;
   formData.value = { ...org };
+  editOrgDeclCount.value = 0;
+  try {
+    const row = await db.selectOne(
+      `SELECT COUNT(*) as count FROM declarations WHERE organization_id = ?`,
+      [org.id]
+    );
+    editOrgDeclCount.value = row?.count || 0;
+  } catch {
+    editOrgDeclCount.value = 0;
+  }
   showEditModal.value = true;
+}
+
+function sanitizeOrgCode(val) {
+  return String(val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
 }
 
 function resetForm() {
@@ -356,6 +371,12 @@ function resetForm() {
 async function handleSubmit() {
   const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
   const isEdit = !!editingOrg.value;
+
+  formData.value.code = sanitizeOrgCode(formData.value.code);
+  if (!/^[A-Z0-9]{2,10}$/.test(formData.value.code)) {
+    toast.error('Organization code must be 2-10 uppercase letters or numbers (e.g. NYSC, MOH, LAFIA).');
+    return;
+  }
 
   try {
     if (isEdit) {
@@ -500,13 +521,13 @@ onMounted(() => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[200px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadOrganizations"
             type="text"
-            placeholder="Search by name, short name..."
+            placeholder="Organization name, code..."
             class="input-field pl-10"
           />
         </div>
@@ -621,12 +642,15 @@ onMounted(() => {
             <input
               v-model="formData.code"
               type="text"
-              class="input-field"
+              class="input-field uppercase font-mono"
               required
-              placeholder="e.g. MOH, LAFIA, FMC"
-              @input="formData.code = formData.code.toUpperCase().replace(/[\s\/]/g, '')"
+              minlength="2"
+              maxlength="10"
+              pattern="[A-Z0-9]{2,10}"
+              placeholder="e.g. NYSC, MOH, LAFIA"
+              @input="formData.code = sanitizeOrgCode(formData.code)"
             />
-            <p class="text-xs text-text-secondary mt-1">Auto-uppercase, no spaces/slashes. For LGPO: use LGA name (e.g. LAFIA). For SPO/FPO: use MDA code (e.g. MOH).</p>
+            <p class="text-xs text-text-secondary mt-1">Used in reference no e.g. NYSC, MOH, LAFIA (2–10 uppercase letters/numbers)</p>
           </div>
           <div class="md:col-span-2">
             <label class="label-field">Reference Preview</label>
@@ -732,10 +756,21 @@ onMounted(() => {
             <input
               v-model="formData.code"
               type="text"
-              class="input-field"
+              class="input-field uppercase font-mono"
               required
-              @input="formData.code = formData.code.toUpperCase().replace(/[\s\/]/g, '')"
+              minlength="2"
+              maxlength="10"
+              pattern="[A-Z0-9]{2,10}"
+              placeholder="e.g. NYSC, MOH, LAFIA"
+              @input="formData.code = sanitizeOrgCode(formData.code)"
             />
+            <p class="text-xs text-text-secondary mt-1">Used in reference no e.g. NYSC, MOH, LAFIA (2–10 uppercase letters/numbers)</p>
+            <p
+              v-if="editOrgDeclCount > 0 && editingOrg && formData.code !== editingOrg.code"
+              class="mt-1.5 p-2 rounded bg-amber-50 border border-amber-300 text-xs text-amber-800"
+            >
+              Warning: {{ editOrgDeclCount }} declaration(s) already exist with code "{{ editingOrg.code }}". Existing reference numbers will not change.
+            </p>
           </div>
           <div>
             <label class="label-field">LGA</label>

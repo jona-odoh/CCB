@@ -6,6 +6,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -272,10 +273,10 @@ function exportActivities() {
   const data = activities.value.map(a => ({
     'Date': a.date || '',
     'Title': a.title || '',
-    'Type': a.type || '',
+    'Type': formatTypeLabel(a.type),
     'Location': a.location || '',
     'Organization': a.organization_name || '',
-    'Status': a.status || '',
+    'Status': formatStatusLabel(a.status),
     'Attendees': a.attendees_count || 0,
     'Description': a.description || '',
     'Outcome': a.outcome || '',
@@ -369,10 +370,10 @@ function printActivitiesList() {
         <td>${i + 1}</td>
         <td>${a.date ? new Date(a.date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
         <td>${a.title || '—'}</td>
-        <td>${icon} ${a.type || '—'}</td>
+        <td>${icon} ${formatTypeLabel(a.type)}</td>
         <td>${a.location || '—'}</td>
         <td>${a.organization_name || '—'}</td>
-        <td><span class="status-${a.status}">${a.status.replace('_', ' ')}</span></td>
+        <td><span class="status-${a.status}">${formatStatusLabel(a.status)}</span></td>
         <td>${a.attendees_count || 0}</td>
         <td>${a.description || '—'}</td>
         <td>${a.outcome || '—'}</td>
@@ -518,13 +519,13 @@ onMounted(() => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[200px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Search by title, location, description, outcome..."
+            placeholder="Title, location..."
             class="input-field pl-10"
           />
         </div>
@@ -557,9 +558,9 @@ onMounted(() => {
           <span>{{ formatDate(row.date) }}</span>
         </template>
         <template #type="{ row }">
-          <span class="flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">
             <component :is="getTypeIcon(row.type)" class="w-3 h-3" />
-            {{ row.type }}
+            {{ formatTypeLabel(row.type) }}
           </span>
         </template>
         <template #location="{ row }">
@@ -569,7 +570,7 @@ onMounted(() => {
           <span class="hidden sm:inline">{{ row.organization_name || '—' }}</span>
         </template>
         <template #status="{ row }">
-          <span :class="['status-pill', getStatusClass(row.status)]">{{ row.status.replace('_', ' ') }}</span>
+          <span :class="['status-pill', getStatusClass(row.status)]">{{ formatStatusLabel(row.status) }}</span>
         </template>
         <template #attendees_count="{ row }">
           <span class="font-medium">{{ row.attendees_count || 0 }}</span>

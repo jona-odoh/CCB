@@ -9,6 +9,7 @@ import Modal from '@/components/Modal.vue';
 import SlipPreview from '@/components/SlipPreview.vue';
 import * as slipService from '@/services/slip';
 import { toast } from '@/composables/useToast';
+import { formatTypeLabel } from '@/utils/labels';
 import {
   FileText,
   Search,
@@ -189,13 +190,13 @@ onMounted(async () => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[200px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadDeclarations"
             type="text"
-            placeholder="Search by reference no, slip number, declarant name..."
+            placeholder="Ref no, declarant..."
             class="input-field pl-10"
           />
         </div>
@@ -235,7 +236,7 @@ onMounted(async () => {
         :striped="true"
       >
         <template #declaration_type="{ row }">
-          <span class="capitalize">{{ row.declaration_type }}</span>
+          <span>{{ formatTypeLabel(row.declaration_type) }}</span>
         </template>
         <template #date_submitted="{ row }">
           <span>{{ formatDate(row.date_submitted) }}</span>

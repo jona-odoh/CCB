@@ -6,6 +6,7 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -344,8 +345,8 @@ function exportVisits() {
   const exportData = data.map(v => ({
     'Date': v.visit_date || '',
     'Organization': v.organization_name || '',
-    'Purpose': v.purpose || '',
-    'Status': v.status || '',
+    'Purpose': formatTypeLabel(v.purpose),
+    'Status': formatStatusLabel(v.status),
     'Team Members': v.team_members_display || '',
     'Outcome': v.outcome || '',
     'Findings': v.findings || '',
@@ -440,8 +441,8 @@ function printVisitsList() {
         <td>${i + 1}</td>
         <td>${v.visit_date ? new Date(v.visit_date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
         <td>${v.organization_name || '—'}</td>
-        <td>${v.purpose || '—'}</td>
-        <td><span class="status-${v.status}">${v.status.replace('_', ' ')}</span></td>
+        <td>${formatTypeLabel(v.purpose)}</td>
+        <td><span class="status-${v.status}">${formatStatusLabel(v.status)}</span></td>
         <td>${v.team_members_display || '—'}</td>
         <td>${v.verified_count || 0}</td>
         <td>${v.defaulted_count || 0}</td>
@@ -606,13 +607,13 @@ onMounted(() => {
       <!-- Filters -->
       <div class="p-4 border-b border-border">
         <div class="flex flex-col sm:flex-row gap-4">
-          <div class="relative flex-1">
+          <div class="relative flex-1 min-w-[200px]">
             <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
             <input
               v-model="searchQuery"
               @keyup.enter="loadData"
               type="text"
-              placeholder="Search by organization, purpose, team, notes..."
+              placeholder="Organization, purpose..."
               class="input-field pl-10"
             />
           </div>
@@ -652,10 +653,10 @@ onMounted(() => {
             <span class="hidden sm:inline">{{ row.organization_name }}</span>
           </template>
           <template #purpose="{ row }">
-            <span class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">{{ getPurposeLabel(row.purpose) }}</span>
+            <span class="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-text-secondary">{{ formatTypeLabel(row.purpose) }}</span>
           </template>
           <template #status="{ row }">
-            <span :class="['status-pill', getStatusClass(row.status)]">{{ row.status.replace('_', ' ') }}</span>
+            <span :class="['status-pill', getStatusClass(row.status)]">{{ formatStatusLabel(row.status) }}</span>
           </template>
           <template #team_members_display="{ row }">
             <span class="text-sm">{{ row.team_members_display || '—' }}</span>

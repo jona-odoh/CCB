@@ -141,7 +141,8 @@ function getSortIcon(key) {
             :key="col.key"
             :class="col.class"
           >
-            <span v-if="col.render" v-html="col.render(row)" />
+            <slot v-if="$slots[col.key]" :name="col.key" :row="row" />
+            <span v-else-if="col.render" v-html="col.render(row)" />
             <span v-else>{{ row[col.key] }}</span>
           </td>
         </tr>

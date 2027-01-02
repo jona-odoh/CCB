@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth';
 import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel } from '@/utils/labels';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -51,16 +52,12 @@ const verifyForm = ref({
 });
 
 const columns = [
-  { key: 'full_name', label: 'Full Name', sortable: true },
-  { key: 'staff_id', label: 'Staff ID', sortable: true },
-  { key: 'rank_gl', label: 'Rank / GL', sortable: false },
+  { key: 'full_name', label: 'Declarant', sortable: true },
   { key: 'organization_name', label: 'Organization', sortable: true },
-  { key: 'phone', label: 'Phone', sortable: false },
-  { key: 'date_due_for_declaration', label: 'Declaration Due Date', sortable: true },
-  { key: 'next_verification_due', label: 'Next Verification Due', sortable: true },
-  { key: 'verification_count', label: 'Verifications Done', sortable: true },
+  { key: 'next_verification_due', label: 'Next Due', sortable: true },
   { key: 'last_verification_date', label: 'Last Verified', sortable: true },
-  { key: 'days_overdue', label: 'Days Overdue', sortable: true },
+  { key: 'days_overdue', label: 'Overdue', sortable: true },
+  { key: 'status', label: 'Status', sortable: true },
   { key: 'actions', label: 'Actions', sortable: false },
 ];
 
@@ -115,8 +112,8 @@ async function loadData() {
       params.push(route.query.declarant);
     } else {
       if (searchQuery.value) {
-        sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ?)`;
-        params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
+        sql += ` AND (d.full_name LIKE ? OR d.staff_id LIKE ? OR d.phone LIKE ? OR o.name LIKE ?)`;
+        params.push(`%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`, `%${searchQuery.value}%`);
       }
       if (orgFilter.value) {
         sql += ` AND d.organization_id = ?`;
@@ -536,13 +533,13 @@ onMounted(async () => {
     <!-- Filters -->
     <div class="card p-4">
       <div class="flex flex-col sm:flex-row gap-4">
-        <div class="relative flex-1">
+        <div class="relative flex-1 min-w-[220px]">
           <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-text-secondary" />
           <input
             v-model="searchQuery"
             @keyup.enter="loadData"
             type="text"
-            placeholder="Search by name, staff ID, phone..."
+            placeholder="Name, staff ID, MDA..."
             class="input-field pl-10"
           />
         </div>
@@ -584,32 +581,34 @@ onMounted(async () => {
         :hoverable="true"
         :striped="true"
       >
-        <template #rank_gl="{ row }">
-          <span>{{ row.rank || '—' }} / {{ row.grade_level || '—' }}</span>
+        <template #full_name="{ row }">
+          <div>
+            <p class="font-medium text-text-primary leading-tight">{{ row.full_name }}</p>
+            <p class="text-xs text-text-secondary mt-0.5">
+              {{ row.staff_id || 'No Staff ID' }}<span v-if="row.rank"> · {{ row.rank }}</span>
+            </p>
+          </div>
         </template>
         <template #organization_name="{ row }">
-          <span class="hidden sm:inline">{{ row.organization_name }}</span>
-        </template>
-        <template #phone="{ row }">
-          <span>{{ row.phone || '—' }}</span>
-        </template>
-        <template #date_due_for_declaration="{ row }">
-          <span>{{ formatDate(row.date_due_for_declaration) }}</span>
+          <span class="block max-w-[220px] truncate" :title="row.organization_name">{{ row.organization_name }}</span>
         </template>
         <template #next_verification_due="{ row }">
-          <span class="font-medium" :class="row.is_overdue ? 'text-red-600' : 'text-text-secondary'">
+          <span class="font-medium whitespace-nowrap" :class="row.is_overdue ? 'text-red-600' : 'text-text-secondary'">
             {{ formatDate(row.next_verification_due) }}
-            <span v-if="row.is_overdue" class="ml-1 text-xs bg-red-100 text-red-700 px-1 rounded">OVERDUE</span>
           </span>
         </template>
         <template #last_verification_date="{ row }">
-          <span>{{ formatDate(row.last_verification_date) }}</span>
-        </template>
-        <template #verification_count="{ row }">
-          <span class="font-medium">{{ row.verification_count || 0 }}</span>
+          <span class="whitespace-nowrap">
+            {{ row.last_verification_date ? formatDate(row.last_verification_date) : 'Never' }}
+            <span v-if="row.verification_count > 0" class="text-xs text-text-secondary">({{ row.verification_count }}×)</span>
+          </span>
         </template>
         <template #days_overdue="{ row }">
-          <span :class="getOverdueClass(row)">{{ row.days_overdue || 0 }}</span>
+          <span v-if="row.days_overdue > 0" class="text-red-600 font-semibold whitespace-nowrap">{{ row.days_overdue }}d</span>
+          <span v-else class="text-text-secondary">—</span>
+        </template>
+        <template #status="{ row }">
+          <span :class="['status-pill', getStatusClass(row.status)]">{{ formatStatusLabel(row.status) }}</span>
         </template>
         <template #actions="{ row }">
           <div class="flex items-center gap-1">
@@ -639,7 +638,7 @@ onMounted(async () => {
         <div class="bg-gray-50 p-4 rounded-lg">
           <p class="font-medium text-text-primary">{{ verifyingDeclarant.full_name }}</p>
           <p class="text-sm text-text-secondary">{{ verifyingDeclarant.organization_name }}</p>
-          <p class="text-sm text-text-secondary">Cycle: {{ verifyingDeclarant.declaration_cycle_year }} | Status: {{ verifyingDeclarant.status }}</p>
+          <p class="text-sm text-text-secondary">Cycle: {{ verifyingDeclarant.declaration_cycle_year }} | Status: {{ formatStatusLabel(verifyingDeclarant.status) }}</p>
           <p class="text-sm text-text-secondary">Last Verified: {{ formatDate(verifyingDeclarant.last_verification_date) || 'Never' }}</p>
           <p class="text-sm text-text-secondary">Next Due: {{ formatDate(verifyingDeclarant.next_verification_due) || 'Never' }}</p>
         </div>

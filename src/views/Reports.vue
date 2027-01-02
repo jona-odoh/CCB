@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import { toast } from '@/composables/useToast';
+import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
 import {
   Building2,
   Download,
@@ -181,7 +182,8 @@ async function generateReport() {
         // Chart by type
         const typeCounts = {};
         reportData.value.forEach(r => {
-          typeCounts[r.declaration_type] = (typeCounts[r.declaration_type] || 0) + 1;
+          const label = formatTypeLabel(r.declaration_type);
+          typeCounts[label] = (typeCounts[label] || 0) + 1;
         });
         chart = {
           labels: Object.keys(typeCounts),
@@ -208,7 +210,19 @@ async function generateReport() {
             ) as last_declaration_date
           FROM declarants d
           JOIN organizations o ON o.id = d.organization_id
-          WHERE d.status = 'not_submitted' AND d.deleted_at IS NULL AND o.deleted_at IS NULL
+          WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL
+            AND d.date_due_for_declaration IS NOT NULL
+            AND d.date_due_for_declaration != ''
+            AND d.date_due_for_declaration <= date('now')
+            AND (
+              d.status = 'not_submitted'
+              OR NOT EXISTS (
+                SELECT 1 FROM declarations dec2
+                WHERE dec2.declarant_id = d.id
+                  AND dec2.next_due_date IS NOT NULL
+                  AND dec2.next_due_date > date('now')
+              )
+            )
         `;
         params = [];
         if (orgFilter.value) {
@@ -363,7 +377,8 @@ async function generateReport() {
         // Chart by status
         const statusCounts = {};
         reportData.value.forEach(r => {
-          statusCounts[r.status] = (statusCounts[r.status] || 0) + 1;
+          const label = formatStatusLabel(r.status);
+          statusCounts[label] = (statusCounts[label] || 0) + 1;
         });
         chart = {
           labels: Object.keys(statusCounts),
@@ -406,7 +421,8 @@ async function generateReport() {
         // Chart by type
         const actTypeCounts = {};
         reportData.value.forEach(r => {
-          actTypeCounts[r.type] = (actTypeCounts[r.type] || 0) + 1;
+          const label = formatTypeLabel(r.type);
+          actTypeCounts[label] = (actTypeCounts[label] || 0) + 1;
         });
         chart = {
           labels: Object.keys(actTypeCounts),
@@ -434,7 +450,7 @@ async function generateReport() {
           db.selectOne(`SELECT COUNT(*) as count FROM organizations WHERE deleted_at IS NULL`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE deleted_at IS NULL`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarations WHERE date_submitted >= ? AND date_submitted <= ?`, [dateFrom.value, dateTo.value]),
-          db.selectOne(`SELECT COUNT(*) as count FROM declarants WHERE status = 'not_submitted' AND deleted_at IS NULL`),
+          db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.date_due_for_declaration IS NOT NULL AND d.date_due_for_declaration != '' AND d.date_due_for_declaration <= date('now') AND (d.status = 'not_submitted' OR NOT EXISTS (SELECT 1 FROM declarations dec2 WHERE dec2.declarant_id = d.id AND dec2.next_due_date IS NOT NULL AND dec2.next_due_date > date('now')))`),
           db.selectOne(`SELECT COUNT(*) as count FROM declarants d JOIN organizations o ON o.id = d.organization_id WHERE d.deleted_at IS NULL AND o.deleted_at IS NULL AND d.status IN ('submitted', 'verified') AND (d.next_verification_due IS NULL OR d.next_verification_due <= date('now'))`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE visit_date >= date('now') AND status IN ('planned', 'in_progress')`),
           db.selectOne(`SELECT COUNT(*) as count FROM visits WHERE status = 'completed'`),
@@ -632,7 +648,10 @@ function printReport() {
       columns.forEach(c => {
         let val = r[c.key];
         if (c.key === 'status' || c.key === 'verification_status') {
-          val = `<span class="status-pill">${val?.replace('_', ' ')}</span>`;
+          val = `<span class="status-pill">${formatStatusLabel(val)}</span>`;
+        }
+        if (c.key === 'declaration_type' || c.key === 'purpose' || c.key === 'type') {
+          val = formatTypeLabel(val);
         }
         if (c.key === 'date_submitted' || c.key === 'visit_date' || c.key === 'date' || c.key === 'next_due_date' || c.key === 'next_verification_due' || c.key === 'last_verification_date' || c.key === 'date_due_for_declaration') {
           val = val ? new Date(val + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
@@ -786,7 +805,10 @@ function formatValue(val, key) {
     return `${val}%`;
   }
   if (key === 'status' || key === 'verification_status') {
-    return String(val).replace(/_/g, ' ');
+    return formatStatusLabel(val);
+  }
+  if (key === 'declaration_type' || key === 'purpose' || key === 'type') {
+    return formatTypeLabel(val);
   }
   return val;
 }
