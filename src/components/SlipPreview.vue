@@ -2,6 +2,7 @@
 import { ref, onMounted, computed, watch } from 'vue';
 import { Printer, X, Check } from 'lucide-vue-next';
 import { formatReceivedDate, numberToWords } from '@/services/slip';
+import { printSlip } from '@/services/print';
 
 /**
  * @typedef {Object} SlipData
@@ -67,12 +68,9 @@ watch(() => props.modelValue, (val) => {
 });
 
 function handlePrint() {
-  const printContent = document.getElementById('slip-print-content');
-  if (printContent) {
-    printContent.focus();
-  }
-  window.print();
-  emit('printed');
+  printSlip(() => {
+    emit('printed');
+  });
 }
 
 function handleClose() {
@@ -96,7 +94,7 @@ const formattedCopies = computed(() => {
   <Transition name="modal-fade">
     <div
       v-if="modelValue"
-      class="modal-overlay"
+      class="modal-overlay slip-modal-root"
       @click="handleClose"
     >
       <div class="modal-content max-w-[210mm] max-h-[90vh] flex flex-col" @click.stop>

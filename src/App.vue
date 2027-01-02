@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth';
 import Sidebar from '@/components/Sidebar.vue';
 import Topbar from '@/components/Topbar.vue';
 import ToastContainer from '@/components/ToastContainer.vue';
+import PrintHost from '@/components/PrintHost.vue';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -18,7 +19,7 @@ const mainClass = computed(() => [
 </script>
 
 <template>
-  <div class="min-h-screen bg-background font-sans">
+  <div class="app-shell min-h-screen bg-background font-sans">
     <Sidebar v-if="isAppLayout && authStore.isAuthenticated" />
     <Topbar v-if="isAppLayout && authStore.isAuthenticated" />
     <main :class="mainClass">
@@ -26,10 +27,17 @@ const mainClass = computed(() => [
     </main>
     <ToastContainer />
   </div>
+  <PrintHost />
 </template>
 
 <style scoped>
 .ml-sidebar {
   margin-left: 260px;
+}
+
+@media print {
+  .ml-sidebar {
+    margin-left: 0 !important;
+  }
 }
 </style>

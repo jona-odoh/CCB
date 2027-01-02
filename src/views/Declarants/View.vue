@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { invoke } from '@tauri-apps/api/core';
 import { useAuthStore } from '@/stores/auth';
 import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
@@ -39,6 +40,7 @@ const declarations = ref([]);
 const verifications = ref([]);
 const organizations = ref([]);
 const showReceiveModal = ref(false);
+const isReceiving = ref(false);
 const showSlipPreview = ref(false);
 const slipPreviewData = ref(null);
 const receiveForm = ref({
@@ -121,76 +123,41 @@ function openReceiveModal() {
 }
 
 async function handleReceiveDeclaration() {
-  const declarantOrg = organizations.value.find(o => o.id === receiveForm.value.organization_id);
-  const referenceNo = await generateReference(
-    { id: globalThis.crypto.randomUUID() }, // temp declaration object
-    declarant.value,
-    declarantOrg
-  );
-  const officeName = await getOfficeName();
-  const issuingAuthorityName = await getIssuingAuthorityName();
-  const issuingAuthorityTitle = await getIssuingAuthorityTitle();
-  const signatureImage = await getSignatureImage();
-  const printSignatureDefault = await getPrintSignatureDefault();
-
-  const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
-  const receivedDate = receiveForm.value.date_submitted;
-  const nextDueDate = receiveForm.value.declaration_type !== 'exit'
-    ? db.addYears(receiveForm.value.date_submitted, 4)
-    : null;
-
-  const declarationId = globalThis.crypto.randomUUID();
+  if (isReceiving.value) return;
+  isReceiving.value = true;
 
   try {
-    await db.transaction([
-      {
-        sql: `INSERT INTO declarations (
-          id, declarant_id, organization_id, declaration_type, form_serial_number,
-          slip_number, reference_no, copies, received_date, date_issued, date_submitted,
-          received_by_user_id, received_by_name,
-          verification_status, next_due_date, notes, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
-        params: [
-          declarationId,
-          receiveForm.value.declarant_id,
-          receiveForm.value.organization_id,
-          receiveForm.value.declaration_type,
-          receiveForm.value.form_serial_number,
-          referenceNo,
-          referenceNo,
-          receiveForm.value.copies || 1,
-          receivedDate,
-          receiveForm.value.date_issued,
-          receiveForm.value.date_submitted,
-          authStore.user?.id,
-          authStore.user?.full_name,
-          nextDueDate,
-          receiveForm.value.notes,
-          now,
-          now,
-        ],
+    const result = await invoke('receive_declaration', {
+      input: {
+        declarant_id: receiveForm.value.declarant_id,
+        organization_id: receiveForm.value.organization_id,
+        declaration_type: receiveForm.value.declaration_type,
+        form_serial_number: receiveForm.value.form_serial_number || '',
+        date_issued: receiveForm.value.date_issued || '',
+        date_submitted: receiveForm.value.date_submitted,
+        copies: Number(receiveForm.value.copies) || 1,
+        notes: receiveForm.value.notes || '',
+        received_by_user_id: authStore.user?.id || null,
+        received_by_name: authStore.user?.full_name || 'System',
       },
-      {
-        sql: `UPDATE declarants SET status = 'submitted', updated_at = ? WHERE id = ?`,
-        params: [now, receiveForm.value.declarant_id],
-      },
-    ]);
-
-    await audit.create('declaration', declarationId, {
-      slipNumber: referenceNo,
-      declarantName: declarant.value?.full_name,
-      declarationType: receiveForm.value.declaration_type,
     });
 
+    const [officeName, issuingAuthorityName, issuingAuthorityTitle, signatureImage, printSignatureDefault] = await Promise.all([
+      getOfficeName(),
+      getIssuingAuthorityName(),
+      getIssuingAuthorityTitle(),
+      getSignatureImage(),
+      getPrintSignatureDefault(),
+    ]);
+
     showReceiveModal.value = false;
-    toast.success(`Declaration received — Reference: ${referenceNo}`);
+    toast.success(`Declaration received — Reference: ${result.reference_no}`);
     await loadDeclarant();
 
-    // Open slip preview
     slipPreviewData.value = {
-      reference_no: referenceNo,
-      date_submitted: receiveForm.value.date_submitted,
-      received_date: receivedDate,
+      reference_no: result.reference_no,
+      date_submitted: result.received_date,
+      received_date: result.received_date,
       declarant_name: declarant.value?.full_name,
       staff_id: declarant.value?.staff_id || '',
       rank: declarant.value?.rank || '',
@@ -199,8 +166,8 @@ async function handleReceiveDeclaration() {
       department: declarant.value?.department || '',
       declaration_type: receiveForm.value.declaration_type,
       form_serial_number: receiveForm.value.form_serial_number,
-      next_due_date: nextDueDate,
-      copies: receiveForm.value.copies || 1,
+      next_due_date: result.next_due_date,
+      copies: result.copies || 1,
       received_by_name: authStore.user?.full_name || '',
       office_name: officeName,
       issuing_authority_name: issuingAuthorityName,
@@ -212,6 +179,8 @@ async function handleReceiveDeclaration() {
   } catch (error) {
     console.error('Failed to receive declaration:', error);
     toast.error('Failed to receive declaration: ' + String(error?.message || error));
+  } finally {
+    isReceiving.value = false;
   }
 }
 
@@ -525,10 +494,10 @@ onMounted(() => {
       </form>
 
       <template #footer>
-        <button type="button" @click="showReceiveModal = false" class="btn-secondary">Cancel</button>
-        <button type="submit" form="receive-form" class="btn-primary">
+        <button type="button" @click="showReceiveModal = false" :disabled="isReceiving" class="btn-secondary">Cancel</button>
+        <button type="submit" form="receive-form" :disabled="isReceiving" class="btn-primary">
           <Plus class="w-4 h-4 mr-1" />
-          Submit & Generate Slip
+          {{ isReceiving ? 'Submitting...' : 'Submit & Generate Slip' }}
         </button>
       </template>
     </Modal>

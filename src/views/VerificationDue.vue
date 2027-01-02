@@ -6,6 +6,8 @@ import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel } from '@/utils/labels';
+import { printHtml } from '@/services/print';
+import { useSettingsStore } from '@/stores/settings';
 import * as XLSX from 'xlsx';
 import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
@@ -29,6 +31,7 @@ import {
 const router = useRouter();
 const route = useRoute();
 const authStore = useAuthStore();
+const settingsStore = useSettingsStore();
 const licenseStore = useLicenseStore();
 const canManage = computed(() => (authStore.isAdmin || authStore.isDirector || authStore.isVerification) && !licenseStore.isReadOnly);
 
@@ -302,56 +305,26 @@ function exportVerificationDue() {
   XLSX.writeFile(wb, `Verification_Due_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-function printVerificationDue() {
+async function printVerificationDue() {
   if (dueForVerification.value.length === 0) {
     toast.warning('No records to print');
     return;
   }
 
-  const printWindow = window.open('', '_blank', 'width=1200,height=800');
-  if (!printWindow) {
-    toast.error('Please allow popups to print');
-    return;
-  }
-
   const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
-  
+  const officeName = settingsStore.officeName || 'Code of Conduct Bureau, State Office';
+
   let html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>Verification Due List - CCB State Office</title>
-      <style>
-        body { font-family: Arial, sans-serif; margin: 20mm; font-size: 10px; }
-        @page { size: A4 landscape; margin: 15mm; }
-        .header { text-align: center; margin-bottom: 20px; border-bottom: 2px solid #14532D; padding-bottom: 10px; }
-        .header h1 { margin: 0; font-size: 16px; color: #14532D; }
-        .header p { margin: 2px 0; font-size: 10px; color: #666; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 30px; page-break-inside: auto; }
-        th, td { border: 1px solid #ddd; padding: 3px 4px; text-align: left; font-size: 9px; }
-        th { background: #14532D; color: white; font-weight: bold; }
-        tr:nth-child(even) { background: #f9f9f9; }
-        .mda-header { background: #e8f5e9; font-weight: bold; }
-        .mda-header td { padding: 6px 4px; font-size: 10px; }
-        .overdue { background: #fee2e2; color: #dc2626; font-weight: bold; }
-        .footer { margin-top: 30px; text-align: center; font-size: 9px; color: #666; }
-        @media print { .no-print { display: none; } }
-      </style>
-    </head>
-    <body>
-      <div class="header">
-        <h1>CODE OF CONDUCT BUREAU</h1>
-        <p>State Office</p>
-        <p>Verification Due List (4-Year Cycle) - ${today}</p>
-      </div>
+    <div class="print-header">
+      <h1>CODE OF CONDUCT BUREAU</h1>
+      <p>${officeName}</p>
+      <p><strong>Verification Due List (4-Year Cycle)</strong> — ${today}</p>
+    </div>
   `;
 
-  // Group by MDA
   const grouped = {};
   for (const d of dueForVerification.value) {
-    if (!grouped[d.organization_name]) {
-      grouped[d.organization_name] = [];
-    }
+    if (!grouped[d.organization_name]) grouped[d.organization_name] = [];
     grouped[d.organization_name].push(d);
   }
 
@@ -360,19 +333,17 @@ function printVerificationDue() {
       <table>
         <thead>
           <tr class="mda-header">
-            <td colspan="12">${mda} (${decls.length} officers)</td>
+            <td colspan="10">${mda} (${decls.length} officers)</td>
           </tr>
           <tr>
             <th>S/N</th>
             <th>Full Name</th>
             <th>Staff ID</th>
             <th>Rank / GL</th>
-            <th>Department</th>
             <th>Phone</th>
-            <th>Decl. Due</th>
             <th>Next Verif. Due</th>
             <th>Last Verified</th>
-            <th>Verif. Count</th>
+            <th>Count</th>
             <th>Days Overdue</th>
             <th>Status</th>
           </tr>
@@ -381,45 +352,33 @@ function printVerificationDue() {
     `;
 
     decls.forEach((d, i) => {
-      const overdueClass = d.is_overdue ? 'overdue' : '';
       html += `
         <tr>
           <td>${i + 1}</td>
           <td>${d.full_name}</td>
           <td>${d.staff_id || '—'}</td>
           <td>${d.rank || '—'} / ${d.grade_level || '—'}</td>
-          <td>${d.department || '—'}</td>
           <td>${d.phone || '—'}</td>
-          <td>${d.date_due_for_declaration ? new Date(d.date_due_for_declaration + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
-          <td>${d.next_verification_due ? new Date(d.next_verification_due + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Never'}</td>
-          <td>${d.last_verification_date ? new Date(d.last_verification_date + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Never'}</td>
+          <td>${d.next_verification_due ? formatDate(d.next_verification_due) : 'Never'}</td>
+          <td>${d.last_verification_date ? formatDate(d.last_verification_date) : 'Never'}</td>
           <td>${d.verification_count || 0}</td>
-          <td class="${overdueClass}">${d.days_overdue || 0}</td>
-          <td>${d.status}</td>
+          <td style="${d.is_overdue ? 'color:#dc2626;font-weight:700;' : ''}">${d.days_overdue || 0}</td>
+          <td>${formatStatusLabel(d.status)}</td>
         </tr>
       `;
     });
 
-    html += `
-        </tbody>
-      </table>
-    `;
+    html += `</tbody></table>`;
   }
 
   html += `
-      <div class="footer">
-        <p>Total Due for Verification: ${dueForVerification.value.length} across ${Object.keys(grouped).length} MDAs</p>
-        <p>Overdue: ${dueForVerification.value.filter(d => d.is_overdue).length}</p>
-        <p>Generated by CCB State Office Management System v1.0.0</p>
-      </div>
-    </body>
-    </html>
+    <div class="print-footer">
+      <span>${officeName} · Total Due: ${dueForVerification.value.length} (Overdue: ${dueForVerification.value.filter(d => d.is_overdue).length})</span>
+      <span>Generated: ${today} by ${authStore.user?.full_name || 'System'}</span>
+    </div>
   `;
 
-  printWindow.document.write(html);
-  printWindow.document.close();
-  printWindow.focus();
-  printWindow.print();
+  await printHtml({ html, orientation: 'landscape' });
 }
 
 function formatDate(dateStr) {

@@ -9,6 +9,7 @@ import DataTable from '@/components/DataTable.vue';
 import Modal from '@/components/Modal.vue';
 import { toast } from '@/composables/useToast';
 import { formatStatusLabel, formatTypeLabel } from '@/utils/labels';
+import { printHtml } from '@/services/print';
 import {
   Building2,
   Download,
@@ -554,57 +555,26 @@ function exportReport() {
   XLSX.writeFile(wb, `${activeReport.value}_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 
-function printReport() {
-  const printWindow = window.open('', '_blank', 'width=1200,height=800');
-  if (!printWindow) {
-    toast.error('Please allow popups to print');
-    return;
-  }
-
+async function printReport() {
   const today = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric' });
+  const officeName = settingsStore.officeName || 'Code of Conduct Bureau, State Office';
   const reportInfo = reportTypes.find(r => r.id === activeReport.value);
   const dateRange = dateFrom.value && dateTo.value 
     ? `${new Date(dateFrom.value).toLocaleDateString('en-GB')} - ${new Date(dateTo.value).toLocaleDateString('en-GB')}`
     : 'All Dates';
 
   let html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>${reportInfo.label} - CCB State Office</title>
-      <style>
-        body { font-family: Arial, sans-serif; margin: 20mm; font-size: 10px; }
-        @page { size: A4 landscape; margin: 15mm; }
-        .header { text-align: center; margin-bottom: 20px; border-bottom: 2px solid #14532D; padding-bottom: 10px; }
-        .header h1 { margin: 0; font-size: 16px; color: #14532D; }
-        .header p { margin: 2px 0; font-size: 10px; color: #666; }
-        .meta { margin-bottom: 20px; font-size: 10px; }
-        .meta div { margin: 2px 0; }
-        table { width: 100%; border-collapse: collapse; margin-bottom: 30px; page-break-inside: auto; }
-        th, td { border: 1px solid #ddd; padding: 3px 4px; text-align: left; font-size: 9px; }
-        th { background: #14532D; color: white; font-weight: bold; }
-        tr:nth-child(even) { background: #f9f9f9; }
-        .status-pill { display: inline-block; padding: 1px 4px; border-radius: 3px; font-size: 8px; font-weight: bold; }
-        .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
-        .summary-card { border: 1px solid #ddd; padding: 10px; border-radius: 4px; }
-        .summary-card h4 { margin: 0 0 5px 0; font-size: 9px; color: #666; }
-        .summary-card .value { font-size: 18px; font-weight: bold; color: #14532D; }
-        .footer { margin-top: 30px; text-align: center; font-size: 9px; color: #666; }
-        @media print { .no-print { display: none; } }
-      </style>
-    </head>
-    <body>
-      <div class="header">
-        <h1>CODE OF CONDUCT BUREAU</h1>
-        <p>State Office</p>
-        <p>${reportInfo.label} - ${today}</p>
-      </div>
-      <div class="meta">
-        <div>Date Range: ${dateRange}</div>
-        <div>Organization: ${orgFilter.value ? organizations.value.find(o => o.id === orgFilter.value)?.name || 'Filtered' : 'All'}</div>
-        <div>Category: ${categoryFilter.value || 'All'}</div>
-        <div>LGA: ${lgaFilter.value || 'All'}</div>
-      </div>
+    <div class="print-header">
+      <h1>CODE OF CONDUCT BUREAU</h1>
+      <p>${officeName}</p>
+      <p><strong>${reportInfo.label}</strong> — ${today}</p>
+    </div>
+    <div class="print-meta">
+      <span><strong>Date Range:</strong> ${dateRange}</span>
+      <span><strong>Organization:</strong> ${orgFilter.value ? organizations.value.find(o => o.id === orgFilter.value)?.name || 'Filtered' : 'All'}</span>
+      <span><strong>Category:</strong> ${categoryFilter.value || 'All'}</span>
+      <span><strong>LGA:</strong> ${lgaFilter.value || 'All'}</span>
+    </div>
   `;
 
   if (activeReport.value === 'summary') {
@@ -614,7 +584,7 @@ function printReport() {
         <div class="summary-card"><h4>Total MDAs</h4><div class="value">${stats.totalMDAs}</div></div>
         <div class="summary-card"><h4>Total Declarants</h4><div class="value">${stats.totalDeclarants}</div></div>
         <div class="summary-card"><h4>Submitted This Period</h4><div class="value">${stats.submittedThisPeriod}</div></div>
-        <div class="summary-card"><h4>Not Submitted</h4><div class="value" style="color:#ef4444">${stats.notSubmitted}</div></div>
+        <div class="summary-card"><h4>Not Submitted / Defaulters</h4><div class="value" style="color:#ef4444">${stats.notSubmitted}</div></div>
         <div class="summary-card"><h4>Verification Due</h4><div class="value" style="color:#3b82f6">${stats.verificationDue}</div></div>
         <div class="summary-card"><h4>Upcoming Visits</h4><div class="value" style="color:#f59e0b">${stats.upcomingVisits}</div></div>
         <div class="summary-card"><h4>Completed Visits</h4><div class="value" style="color:#22c55e">${stats.completedVisits}</div></div>
@@ -643,23 +613,22 @@ function printReport() {
     columns.forEach(c => html += `<th>${c.label}</th>`);
     html += `</tr></thead><tbody>`;
     
-    reportData.value.forEach((r, i) => {
+    reportData.value.forEach((r) => {
       html += `<tr>`;
       columns.forEach(c => {
         let val = r[c.key];
         if (c.key === 'status' || c.key === 'verification_status') {
-          val = `<span class="status-pill">${formatStatusLabel(val)}</span>`;
-        }
-        if (c.key === 'declaration_type' || c.key === 'purpose' || c.key === 'type') {
+          val = formatStatusLabel(val);
+        } else if (c.key === 'declaration_type' || c.key === 'purpose' || c.key === 'type') {
           val = formatTypeLabel(val);
-        }
-        if (c.key === 'date_submitted' || c.key === 'visit_date' || c.key === 'date' || c.key === 'next_due_date' || c.key === 'next_verification_due' || c.key === 'last_verification_date' || c.key === 'date_due_for_declaration') {
-          val = val ? new Date(val + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-        }
-        if (c.key === 'team_members') {
+        } else if (c.key === 'date_submitted' || c.key === 'visit_date' || c.key === 'date' || c.key === 'next_due_date' || c.key === 'next_verification_due' || c.key === 'last_verification_date' || c.key === 'date_due_for_declaration') {
+          val = val ? formatDate(val) : '—';
+        } else if (c.key === 'team_members') {
           val = r.team_members ? r.team_members.join(', ') : '—';
+        } else if (c.key === 'compliance_rate') {
+          val = `${val ?? 0}%`;
         }
-        html += `<td>${val || '—'}</td>`;
+        html += `<td>${val ?? '—'}</td>`;
       });
       html += `</tr>`;
     });
@@ -667,17 +636,13 @@ function printReport() {
   }
 
   html += `
-      <div class="footer">
-        <p>Generated by CCB State Office Management System v1.0.0</p>
-      </div>
-    </body>
-    </html>
+    <div class="print-footer">
+      <span>${officeName}</span>
+      <span>Generated: ${today} by ${authStore.user?.full_name || 'System'}</span>
+    </div>
   `;
 
-  printWindow.document.write(html);
-  printWindow.document.close();
-  printWindow.focus();
-  printWindow.print();
+  await printHtml({ html, orientation: 'landscape' });
 }
 
 function getPrintColumns() {

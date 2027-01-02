@@ -63,16 +63,17 @@ class DatabaseService {
     return rows.length > 0 ? rows[0] : null;
   }
 
-  // Transaction support - execute multiple statements in a transaction
+  // Atomic transaction on a single SQLite connection via Rust sqlx command
   async transaction(statements) {
-    await this.execute('BEGIN TRANSACTION', []);
+    await this.#ensureLoaded();
     try {
-      for (const stmt of statements) {
-        await this.execute(stmt.sql, stmt.params);
-      }
-      await this.execute('COMMIT', []);
+      const normalized = statements.map((stmt) => ({
+        sql: stmt.sql,
+        params: (stmt.params || []).map((v) => (v === undefined ? null : v)),
+      }));
+      return await invoke('execute_transaction', { statements: normalized });
     } catch (error) {
-      await this.execute('ROLLBACK', []);
+      console.error('Database transaction error:', error);
       throw error;
     }
   }

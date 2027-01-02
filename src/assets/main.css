@@ -77,17 +77,20 @@ body {
   .print-only {
     display: block !important;
   }
-  @page {
-    margin: 0;
-    size: A5 portrait;
-  }
   body {
     background: white !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
-  .slip-print {
-    padding: 20mm;
-    width: 148mm;
-    height: 210mm;
-    box-sizing: border-box;
+  body.ccb-printing-slip main {
+    padding-top: 0 !important;
+    margin-left: 0 !important;
+  }
+  body.ccb-printing-slip .app-shell > main > *:not(.slip-modal-root) {
+    visibility: hidden;
+  }
+  body.ccb-printing-slip .slip-modal-root,
+  body.ccb-printing-slip .slip-modal-root * {
+    visibility: visible;
   }
 }

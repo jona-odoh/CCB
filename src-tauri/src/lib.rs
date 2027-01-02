@@ -1,9 +1,13 @@
-use chrono::Local;
-use serde::Serialize;
+use chrono::{Datelike, Local, NaiveDate};
+use serde::{Deserialize, Serialize};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{Connection, Row, SqliteConnection};
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 use tauri::Manager;
 use tauri_plugin_sql::{Migration, MigrationKind};
+use uuid::Uuid;
 
 #[derive(Serialize)]
 struct DbInfo {
@@ -27,6 +31,35 @@ struct RestoreResult {
     restored_bytes: usize,
 }
 
+#[derive(Deserialize)]
+struct SqlStatement {
+    sql: String,
+    params: Vec<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct ReceiveDeclarationInput {
+    declarant_id: String,
+    organization_id: String,
+    declaration_type: String,
+    form_serial_number: Option<String>,
+    date_issued: Option<String>,
+    date_submitted: String,
+    copies: Option<i64>,
+    notes: Option<String>,
+    received_by_user_id: Option<String>,
+    received_by_name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ReceiveDeclarationResult {
+    declaration_id: String,
+    reference_no: String,
+    next_due_date: Option<String>,
+    received_date: String,
+    copies: i64,
+}
+
 fn resolve_db_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let app_dir = app
         .path()
@@ -36,6 +69,97 @@ fn resolve_db_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, PathBuf
     let pending_path = app_dir.join("restore-pending.db");
     let backup_dir = app_dir.join("backups");
     Ok((db_path, pending_path, backup_dir))
+}
+
+async fn open_sqlite_conn(app: &tauri::AppHandle) -> Result<SqliteConnection, String> {
+    let (db_path, _, _) = resolve_db_paths(app)?;
+    let opts = SqliteConnectOptions::new()
+        .filename(&db_path)
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(10));
+    let mut conn = SqliteConnection::connect_with(&opts)
+        .await
+        .map_err(|e| format!("Failed to open SQLite connection: {e}"))?;
+    sqlx::query("PRAGMA foreign_keys = ON;")
+        .execute(&mut conn)
+        .await
+        .map_err(|e| format!("Failed to enable foreign keys: {e}"))?;
+    Ok(conn)
+}
+
+fn now_iso() -> String {
+    Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+fn state_code_from_name(state_name: &str) -> String {
+    let n = state_name.trim().to_lowercase();
+    let code = match n.as_str() {
+        "abia" => "ABI",
+        "adamawa" => "ADA",
+        "akwa ibom" => "AKW",
+        "anambra" => "ANA",
+        "bauchi" => "BAU",
+        "bayelsa" => "BAY",
+        "benue" => "BEN",
+        "borno" => "BOR",
+        "cross river" => "CRS",
+        "delta" => "DEL",
+        "ebonyi" => "EBO",
+        "edo" => "EDO",
+        "ekiti" => "EKI",
+        "enugu" => "ENU",
+        "fct" | "fct abuja" | "abuja" => "FCT",
+        "gombe" => "GOM",
+        "imo" => "IMO",
+        "jigawa" => "JIG",
+        "kaduna" => "KAD",
+        "kano" => "KAN",
+        "katsina" => "KAT",
+        "kebbi" => "KEB",
+        "kogi" => "KOG",
+        "kwara" => "KWA",
+        "lagos" => "LAG",
+        "nasarawa" => "NAS",
+        "niger" => "NIG",
+        "ogun" => "OGU",
+        "ondo" => "OND",
+        "osun" => "OSU",
+        "oyo" => "OYO",
+        "plateau" => "PLA",
+        "rivers" => "RIV",
+        "sokoto" => "SOK",
+        "taraba" => "TAR",
+        "yobe" => "YOB",
+        "zamfara" => "ZAM",
+        _ => "",
+    };
+    if !code.is_empty() {
+        return code.to_string();
+    }
+    state_name
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphabetic())
+        .take(3)
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn sanitize_ref_segment(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !c.is_whitespace() && *c != '/')
+        .collect::<String>()
+        .to_uppercase()
+}
+
+fn add_years_iso(date_str: &str, years: i32) -> Result<String, String> {
+    let parsed = NaiveDate::parse_from_str(date_str, "%Y-%m-%d")
+        .map_err(|e| format!("Invalid date '{date_str}': {e}"))?;
+    let target_year = parsed.year() + years;
+    let next = NaiveDate::from_ymd_opt(target_year, parsed.month(), parsed.day())
+        .or_else(|| NaiveDate::from_ymd_opt(target_year, parsed.month(), 28))
+        .ok_or_else(|| format!("Failed to add {years} years to '{date_str}'"))?;
+    Ok(next.format("%Y-%m-%d").to_string())
 }
 
 /// Applies a staged restore-pending.db BEFORE tauri-plugin-sql opens ccb.db or runs migrations.
@@ -59,7 +183,6 @@ fn apply_pending_restore(app: &tauri::AppHandle) {
         return;
     }
 
-    // Remove stale WAL/SHM files before swapping
     let wal_path = db_path.with_file_name("ccb.db-wal");
     let shm_path = db_path.with_file_name("ccb.db-shm");
     let _ = fs::remove_file(&wal_path);
@@ -93,12 +216,336 @@ fn apply_pending_restore(app: &tauri::AppHandle) {
             eprintln!(
                 "[pending-restore] Failed to rename restore-pending.db to ccb.db: {e}"
             );
-            // Roll back original DB if possible
             if safety_path.exists() && !db_path.exists() {
                 let _ = fs::rename(&safety_path, &db_path);
             }
         }
     }
+}
+
+/// Repairs declarants stuck in 'submitted' status with no declaration record (from previous pool-tx bug).
+async fn repair_orphaned_submitted_declarants(app: &tauri::AppHandle) {
+    let Ok((db_path, _, _)) = resolve_db_paths(app) else {
+        return;
+    };
+    if !db_path.exists() {
+        return;
+    }
+    let Ok(mut conn) = open_sqlite_conn(app).await else {
+        return;
+    };
+    let now = now_iso();
+    match sqlx::query(
+        "UPDATE declarants
+         SET status = 'not_submitted', updated_at = ?
+         WHERE status = 'submitted'
+           AND deleted_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM declarations dec WHERE dec.declarant_id = declarants.id
+           )",
+    )
+    .bind(&now)
+    .execute(&mut conn)
+    .await
+    {
+        Ok(res) => {
+            let count = res.rows_affected();
+            if count > 0 {
+                eprintln!(
+                    "[data-repair] Reset {count} declarant(s) from 'submitted' to 'not_submitted' (no declaration record found)"
+                );
+            } else {
+                eprintln!("[data-repair] Verified declarant statuses: 0 orphaned 'submitted' records found");
+            }
+        }
+        Err(e) => {
+            eprintln!("[data-repair] Failed to check orphaned declarant statuses: {e}");
+        }
+    }
+}
+
+/// Executes an arbitrary list of parameterized SQL statements inside ONE atomic SQLite transaction
+/// on a single connection. Rolls back automatically if any statement fails.
+#[tauri::command]
+async fn execute_transaction(
+    app: tauri::AppHandle,
+    statements: Vec<SqlStatement>,
+) -> Result<u64, String> {
+    let mut conn = open_sqlite_conn(&app).await?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("Failed to begin SQLite transaction: {e}"))?;
+
+    let mut total_affected: u64 = 0;
+
+    for stmt in statements {
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(stmt.sql));
+        for param in stmt.params {
+            query = match param {
+                serde_json::Value::Null => query.bind(Option::<String>::None),
+                serde_json::Value::Bool(b) => query.bind(if b { 1_i64 } else { 0_i64 }),
+                serde_json::Value::Number(n) => {
+                    if let Some(i) = n.as_i64() {
+                        query.bind(i)
+                    } else if let Some(f) = n.as_f64() {
+                        query.bind(f)
+                    } else {
+                        query.bind(n.to_string())
+                    }
+                }
+                serde_json::Value::String(s) => query.bind(s),
+                other => query.bind(other.to_string()),
+            };
+        }
+        let res = query
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("Transaction statement failed: {e}"))?;
+        total_affected += res.rows_affected();
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| format!("Failed to commit SQLite transaction: {e}"))?;
+
+    Ok(total_affected)
+}
+
+/// Atomically receives a declaration on a single SQLite connection:
+/// increments reference_sequences, inserts declaration with unique reference_no,
+/// updates declarant status, writes audit log, and commits. Rolls back everything on any error.
+#[tauri::command]
+async fn receive_declaration(
+    app: tauri::AppHandle,
+    input: ReceiveDeclarationInput,
+) -> Result<ReceiveDeclarationResult, String> {
+    let mut conn = open_sqlite_conn(&app).await?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| format!("Failed to begin receive_declaration transaction: {e}"))?;
+
+    // 1. Load declarant
+    let decl_row = sqlx::query(
+        "SELECT id, full_name, category, lga FROM declarants WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(&input.declarant_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to load declarant: {e}"))?
+    .ok_or_else(|| "Declarant not found".to_string())?;
+
+    let declarant_name: String = decl_row.try_get("full_name").unwrap_or_default();
+    let declarant_category: Option<String> = decl_row.try_get("category").ok().flatten();
+    let declarant_lga: Option<String> = decl_row.try_get("lga").ok().flatten();
+
+    // 2. Load organization
+    let org_row = sqlx::query(
+        "SELECT id, name, category, code, lga FROM organizations WHERE id = ? AND deleted_at IS NULL",
+    )
+    .bind(&input.organization_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to load organization: {e}"))?
+    .ok_or_else(|| "Organization not found".to_string())?;
+
+    let org_category: Option<String> = org_row.try_get("category").ok().flatten();
+    let org_code_raw: Option<String> = org_row.try_get("code").ok().flatten();
+    let org_lga: Option<String> = org_row.try_get("lga").ok().flatten();
+
+    // 3. Resolve category
+    let category = org_category
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| declarant_category.filter(|s| !s.trim().is_empty()))
+        .ok_or_else(|| {
+            "Organization or Declarant is missing a category (LGPO, SPO, or FPO)".to_string()
+        })?
+        .trim()
+        .to_uppercase();
+
+    if !matches!(category.as_str(), "LGPO" | "SPO" | "FPO") {
+        return Err(format!("Invalid category '{category}' (expected LGPO, SPO, or FPO)"));
+    }
+
+    // 4. Resolve state_code from settings (derive from state_name if empty)
+    let state_name: String = sqlx::query_scalar("SELECT value FROM settings WHERE key = 'state_name'")
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to read state_name setting: {e}"))?
+        .unwrap_or_default();
+
+    let mut state_code: String =
+        sqlx::query_scalar::<_, String>("SELECT value FROM settings WHERE key = 'state_code'")
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| format!("Failed to read state_code setting: {e}"))?
+            .unwrap_or_default()
+            .trim()
+            .to_uppercase();
+
+    if state_code.is_empty() && !state_name.trim().is_empty() {
+        state_code = state_code_from_name(&state_name);
+        sqlx::query(
+            "INSERT INTO settings (key, value) VALUES ('state_code', ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        )
+        .bind(&state_code)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| format!("Failed to persist derived state_code: {e}"))?;
+    }
+
+    if state_code.is_empty() {
+        return Err("State code is not configured in Settings > Office Settings".to_string());
+    }
+
+    // 5. Resolve org_code segment
+    let org_code = if category == "LGPO" {
+        let raw = declarant_lga
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| org_lga.filter(|s| !s.trim().is_empty()))
+            .or_else(|| org_code_raw.filter(|s| !s.trim().is_empty()))
+            .ok_or_else(|| "LGA is required for LGPO category".to_string())?;
+        sanitize_ref_segment(&raw)
+    } else {
+        let raw = org_code_raw
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| "Organization code is required for SPO/FPO category".to_string())?;
+        sanitize_ref_segment(&raw)
+    };
+
+    if org_code.is_empty() {
+        return Err("Organization/LGA code cannot be empty".to_string());
+    }
+
+    // 6. Year2 & atomic sequence increment inside the same transaction
+    let year_full = NaiveDate::parse_from_str(&input.date_submitted, "%Y-%m-%d")
+        .map(|d| d.year())
+        .unwrap_or_else(|_| Local::now().year());
+    let year2: i64 = (year_full % 100) as i64;
+
+    sqlx::query(
+        "INSERT INTO reference_sequences (category, state_code, org_code, year2, last_number)
+         VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT(category, state_code, org_code, year2)
+         DO UPDATE SET last_number = last_number + 1",
+    )
+    .bind(&category)
+    .bind(&state_code)
+    .bind(&org_code)
+    .bind(year2)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to increment reference sequence: {e}"))?;
+
+    let last_number: i64 = sqlx::query_scalar(
+        "SELECT last_number FROM reference_sequences
+         WHERE category = ? AND state_code = ? AND org_code = ? AND year2 = ?",
+    )
+    .bind(&category)
+    .bind(&state_code)
+    .bind(&org_code)
+    .bind(year2)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to read incremented sequence number: {e}"))?;
+
+    let reference_no = format!(
+        "{}/{}/{}/{:02}/{:06}",
+        category, state_code, org_code, year2, last_number
+    );
+
+    // 7. Insert declaration
+    let declaration_id = Uuid::new_v4().to_string();
+    let now = now_iso();
+    let copies = input.copies.unwrap_or(1).clamp(1, 10);
+    let next_due_date = if input.declaration_type != "exit" {
+        Some(add_years_iso(&input.date_submitted, 4)?)
+    } else {
+        None
+    };
+
+    sqlx::query(
+        "INSERT INTO declarations (
+            id, declarant_id, organization_id, declaration_type, form_serial_number,
+            slip_number, reference_no, copies, received_date, date_issued, date_submitted,
+            received_by_user_id, received_by_name,
+            verification_status, next_due_date, notes, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
+    )
+    .bind(&declaration_id)
+    .bind(&input.declarant_id)
+    .bind(&input.organization_id)
+    .bind(&input.declaration_type)
+    .bind(input.form_serial_number.as_deref().unwrap_or(""))
+    .bind(&reference_no)
+    .bind(&reference_no)
+    .bind(copies)
+    .bind(&input.date_submitted)
+    .bind(input.date_issued.as_deref().unwrap_or(""))
+    .bind(&input.date_submitted)
+    .bind(input.received_by_user_id.as_deref())
+    .bind(input.received_by_name.as_deref().unwrap_or("System"))
+    .bind(next_due_date.as_deref())
+    .bind(input.notes.as_deref().unwrap_or(""))
+    .bind(&now)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to insert declaration: {e}"))?;
+
+    // 8. Update declarant status (and next due date if applicable)
+    sqlx::query(
+        "UPDATE declarants
+         SET status = 'submitted',
+             date_due_for_declaration = COALESCE(?, date_due_for_declaration),
+             updated_at = ?
+         WHERE id = ?",
+    )
+    .bind(next_due_date.as_deref())
+    .bind(&now)
+    .bind(&input.declarant_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to update declarant status: {e}"))?;
+
+    // 9. Audit log inside the same transaction
+    let audit_id = Uuid::new_v4().to_string();
+    let details = serde_json::json!({
+        "reference_no": reference_no,
+        "declarant_name": declarant_name,
+        "declaration_type": input.declaration_type,
+        "copies": copies,
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO audit_logs (id, user_id, user_name, action, entity, entity_id, details, created_at)
+         VALUES (?, ?, ?, 'create', 'declaration', ?, ?, ?)",
+    )
+    .bind(&audit_id)
+    .bind(input.received_by_user_id.as_deref())
+    .bind(input.received_by_name.as_deref().unwrap_or("System"))
+    .bind(&declaration_id)
+    .bind(&details)
+    .bind(&now)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| format!("Failed to write audit log: {e}"))?;
+
+    // 10. Commit atomically
+    tx.commit()
+        .await
+        .map_err(|e| format!("Failed to commit receive_declaration transaction: {e}"))?;
+
+    Ok(ReceiveDeclarationResult {
+        declaration_id,
+        reference_no,
+        next_due_date,
+        received_date: input.date_submitted,
+        copies,
+    })
 }
 
 #[tauri::command]
@@ -141,10 +588,8 @@ fn create_database_backup(app: tauri::AppHandle) -> Result<BackupResult, String>
 }
 
 /// Stages a validated SQLite backup to restore-pending.db beside ccb.db without touching the live pool.
-/// On restart, apply_pending_restore swaps restore-pending.db into ccb.db before tauri-plugin-sql opens it.
 #[tauri::command]
 fn restore_database_backup(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<RestoreResult, String> {
-    // Validate SQLite 3 file header
     if bytes.len() < 100 || &bytes[0..16] != b"SQLite format 3\0" {
         return Err("Selected file is not a valid SQLite 3 database backup.".to_string());
     }
@@ -161,7 +606,6 @@ fn restore_database_backup(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<Rest
     fs::create_dir_all(&backup_dir)
         .map_err(|e| format!("Failed to create backups directory: {e}"))?;
 
-    // Safety backup of current database (read-only copy does not conflict with open SQLite pool)
     let stamp = Local::now().format("%Y-%m-%d_%H%M%S");
     let safety_path = backup_dir.join(format!("safety_before_restore_{stamp}.db"));
     if db_path.exists() {
@@ -169,7 +613,6 @@ fn restore_database_backup(app: tauri::AppHandle, bytes: Vec<u8>) -> Result<Rest
             .map_err(|e| format!("Failed to create safety backup before restore: {e}"))?;
     }
 
-    // Write staged restore file beside ccb.db (never overwrite open ccb.db)
     fs::write(&pending_path, &bytes)
         .map_err(|e| format!("Failed to write staged restore file: {e}"))?;
 
@@ -254,7 +697,16 @@ pub fn run() {
                 .add_migrations("sqlite:ccb.db", migrations)
                 .build(),
         )
+        .setup(|app| {
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                repair_orphaned_submitted_declarants(&handle).await;
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            execute_transaction,
+            receive_declaration,
             get_db_info,
             create_database_backup,
             restore_database_backup,
