@@ -1,7 +1,7 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed, watch, nextTick } from 'vue';
 import { Printer, X, Info } from 'lucide-vue-next';
-import { formatReceivedDate, numberToWords } from '@/services/slip';
+import { formatReceivedDate, numberToWords, DEFAULT_SLIP_HEADER } from '@/services/slip';
 import { printSlip } from '@/services/print';
 
 const props = defineProps(['modelValue', 'slipData']);
@@ -11,7 +11,7 @@ const printSignature = ref(false);
 const previewStageRef = ref(null);
 const previewScale = ref(1);
 
-// 210mm at 96dpi ≈ 793.7px, 297mm ≈ 1122.5px
+// 210mm x 297mm at 96dpi
 const A4_PX_W = 794;
 const A4_PX_H = 1123;
 
@@ -67,13 +67,50 @@ function handleClose() {
 const formattedReceivedDate = computed(() =>
   props.slipData ? formatReceivedDate(props.slipData.received_date || props.slipData.date_submitted) : ''
 );
+
 const formattedCopies = computed(() => {
-  if (!props.slipData?.copies) return 'One (1)';
-  const n = parseInt(props.slipData.copies, 10) || 1;
+  const n = parseInt(props.slipData?.copies, 10) || 1;
   return `${numberToWords(n)} (${n})`;
 });
-const declarantDisplayName = computed(
-  () => props.slipData?.declarant_name || props.slipData?.declarantName || '—'
+
+const receivedFromText = computed(() => {
+  const name = (props.slipData?.declarant_name || props.slipData?.declarantName || '').trim();
+  const rank = (props.slipData?.rank || '').trim();
+  if (name && rank) return `${name} - ${rank}`;
+  return name || '—';
+});
+
+// Auto-shrink single-line "Name - Rank" so it never wraps or cuts off
+const receivedFromFontSize = computed(() => {
+  const len = receivedFromText.value.length;
+  if (len <= 24) return '21pt';
+  if (len <= 32) return '18pt';
+  if (len <= 40) return '15.5pt';
+  if (len <= 50) return '13.5pt';
+  return '11.5pt';
+});
+
+const organizationText = computed(() => (props.slipData?.organization || '—').trim());
+
+const organizationFontSize = computed(() => {
+  const len = organizationText.value.length;
+  if (len <= 34) return '20pt';
+  if (len <= 46) return '17pt';
+  if (len <= 60) return '14.5pt';
+  return '12.5pt';
+});
+
+const headerLine1 = computed(
+  () => props.slipData?.office_address_line1 || DEFAULT_SLIP_HEADER.office_address_line1
+);
+const headerLine2 = computed(
+  () => props.slipData?.office_address_line2 || DEFAULT_SLIP_HEADER.office_address_line2
+);
+const headerPhone = computed(
+  () => props.slipData?.office_phone || DEFAULT_SLIP_HEADER.office_phone
+);
+const headerEmail = computed(
+  () => props.slipData?.office_email || DEFAULT_SLIP_HEADER.office_email
 );
 </script>
 
@@ -121,10 +158,10 @@ const declarantDisplayName = computed(
             </div>
           </div>
 
-          <!-- Preview Stage (scaled to fit modal width, zero horizontal scroll) -->
+          <!-- Preview Stage -->
           <div
             ref="previewStageRef"
-            class="slip-preview-stage flex-1 overflow-y-auto overflow-x-hidden bg-gray-100 p-4 flex justify-center"
+            class="slip-preview-stage flex-1 overflow-y-auto overflow-x-hidden bg-gray-200 p-4 flex justify-center"
           >
             <div
               class="slip-scale-box"
@@ -139,82 +176,130 @@ const declarantDisplayName = computed(
                 class="slip-page"
                 :style="{ transform: `scale(${previewScale})` }"
               >
-                <!-- Confined Watermark (strictly inside slip-page, behind content) -->
-                <div class="slip-watermark" aria-hidden="true">
-                  <img src="/ccb-logo.png" alt="" class="slip-watermark-img" />
+                <!-- Left Green Dotted Perforation Line (~12mm from left edge, full height) -->
+                <div class="slip-perforation" aria-hidden="true"></div>
+
+                <!-- Upper Watermark: Local Light-Grey World Map SVG (opacity ~0.12) -->
+                <div class="slip-wm-map" aria-hidden="true">
+                  <svg viewBox="0 0 800 400" xmlns="http://www.w3.org/2000/svg" class="w-full h-full">
+                    <g fill="#9ca3af">
+                      <!-- North America -->
+                      <path d="M55,70 L125,52 L195,58 L235,88 L220,122 L190,145 L178,175 L155,190 L135,172 L118,145 L88,128 L65,105 Z" />
+                      <!-- Greenland -->
+                      <path d="M235,34 L290,26 L305,58 L272,78 L244,64 Z" />
+                      <!-- South America -->
+                      <path d="M180,205 L228,215 L258,255 L245,305 L218,358 L196,368 L188,322 L175,275 L168,235 Z" />
+                      <!-- Europe -->
+                      <path d="M352,65 L408,52 L462,62 L475,92 L448,118 L412,126 L372,122 L354,102 Z" />
+                      <!-- Africa -->
+                      <path d="M362,140 L422,135 L470,158 L488,205 L468,262 L438,318 L412,324 L392,272 L378,225 L350,192 L348,160 Z" />
+                      <!-- Asia -->
+                      <path d="M472,58 L565,45 L662,56 L722,88 L715,138 L668,168 L628,195 L595,188 L562,198 L525,178 L488,150 L476,105 Z" />
+                      <!-- SE Asia / Islands -->
+                      <path d="M625,212 L658,218 L685,235 L660,244 L622,232 Z" />
+                      <!-- Australia -->
+                      <path d="M635,268 L705,262 L732,296 L718,334 L675,338 L642,315 Z" />
+                    </g>
+                    <!-- Faint latitude/longitude grid -->
+                    <g stroke="#9ca3af" stroke-width="0.8" fill="none" opacity="0.55">
+                      <ellipse cx="400" cy="200" rx="360" ry="175" />
+                      <line x1="40" y1="200" x2="760" y2="200" />
+                      <line x1="400" y1="25" x2="400" y2="375" />
+                      <ellipse cx="400" cy="200" rx="220" ry="175" />
+                      <ellipse cx="400" cy="200" rx="100" ry="175" />
+                    </g>
+                  </svg>
                 </div>
 
-                <!-- Confined Corner Markers (inside 210x297mm box, clear of 15mm content padding) -->
-                <div class="slip-corner slip-corner-tl" aria-hidden="true">CONFIDENTIAL DOCUMENT</div>
-                <div class="slip-corner slip-corner-tr" aria-hidden="true">CODE OF CONDUCT BUREAU</div>
-                <div class="slip-corner slip-corner-bl" aria-hidden="true">CONFIDENTIAL DOCUMENT</div>
-                <div class="slip-corner slip-corner-br" aria-hidden="true">CODE OF CONDUCT BUREAU</div>
+                <!-- Lower Watermark: Local Faint Scales of Justice SVG (opacity ~0.12) -->
+                <div class="slip-wm-scales" aria-hidden="true">
+                  <svg viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg" class="w-full h-full">
+                    <g stroke="#6b7280" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                      <!-- Central pillar & finial -->
+                      <circle cx="120" cy="30" r="8" fill="#6b7280" />
+                      <line x1="120" y1="38" x2="120" y2="196" stroke-width="7" />
+                      <!-- Base pedestal -->
+                      <path d="M88,196 L152,196 L164,212 L76,212 Z" fill="#6b7280" />
+                      <rect x="66" y="212" width="108" height="10" rx="3" fill="#6b7280" />
+                      <!-- Crossbeam -->
+                      <path d="M36,68 Q120,48 204,68" stroke-width="6" />
+                      <!-- Left pan chains & bowl -->
+                      <line x1="46" y1="68" x2="26" y2="132" stroke-width="2.5" />
+                      <line x1="46" y1="68" x2="66" y2="132" stroke-width="2.5" />
+                      <path d="M18,132 L74,132 Q46,162 18,132 Z" fill="#6b7280" stroke-width="2" />
+                      <!-- Right pan chains & bowl -->
+                      <line x1="194" y1="68" x2="174" y2="132" stroke-width="2.5" />
+                      <line x1="194" y1="68" x2="214" y2="132" stroke-width="2.5" />
+                      <path d="M166,132 L222,132 Q194,162 166,132 Z" fill="#6b7280" stroke-width="2" />
+                    </g>
+                  </svg>
+                </div>
 
-                <!-- Slip Foreground Content -->
-                <div class="slip-body">
-                  <!-- Centered Logo + Official Header -->
+                <!-- Foreground Slip Content (ends ~85% down page) -->
+                <div class="slip-content">
+                  <!-- Header -->
                   <div class="slip-header">
                     <img src="/ccb-logo.png" alt="Code of Conduct Bureau Logo" class="slip-logo" />
                     <p class="slip-presidency">THE PRESIDENCY</p>
                     <p class="slip-bureau">CODE OF CONDUCT BUREAU</p>
-                    <p class="slip-address">FEDERAL SECRETARIAT COMPLEX</p>
-                    <p class="slip-address">P.M.B. 155, ABUJA F.C.T.</p>
-                    <p class="slip-address">TEL: +234 (0) 708 374 2283 &bull; E-mail: chairmanccb@ccb.gov.ng</p>
+                    <div class="slip-address-block">
+                      <p>{{ headerLine1 }}</p>
+                      <p>{{ headerLine2 }}</p>
+                      <p>TEL: {{ headerPhone }}</p>
+                      <p>E-mail: {{ headerEmail }}</p>
+                    </div>
                   </div>
 
-                  <!-- SECRET + FORM CCB 1 Pill -->
-                  <div class="slip-badges">
-                    <span class="slip-secret">SECRET</span>
-                    <span class="slip-form-pill">FORM CCB 1</span>
-                    <span class="slip-spacer" aria-hidden="true"></span>
+                  <!-- SECRET + FORM CCB 1 Elongated Badge + Title -->
+                  <div class="slip-subhead">
+                    <p class="slip-secret">SECRET</p>
+                    <div class="slip-form-badge-wrap">
+                      <span class="slip-form-badge">FORM CCB 1</span>
+                    </div>
+                    <h2 class="slip-title">ACKNOWLEDGEMENT SLIP</h2>
                   </div>
 
-                  <!-- Title -->
-                  <h2 class="slip-title">ACKNOWLEDGEMENT SLIP</h2>
-
-                  <!-- Dotted-line Official Fields -->
+                  <!-- Main Declaration Fields -->
                   <div class="slip-fields">
                     <!-- Declarant ID -->
                     <div class="slip-row">
                       <span class="slip-label">Declarant ID:</span>
-                      <span class="slip-line slip-ref">{{ slipData?.reference_no || '—' }}</span>
+                      <span class="slip-dotted slip-val-id">{{ slipData?.reference_no || '' }}</span>
                     </div>
 
-                    <!-- Received From + Rank (fits comfortably within padding, zero overflow) -->
+                    <!-- Received From (single line, auto-shrinking serif) -->
                     <div class="slip-row">
                       <span class="slip-label">Received From:</span>
-                      <span class="slip-line slip-name">{{ declarantDisplayName }}</span>
-                      <span class="slip-dash">-</span>
-                      <span class="slip-line slip-rank">{{ slipData?.rank || '—' }}</span>
+                      <span
+                        class="slip-dotted slip-val-serif slip-val-nowrap"
+                        :style="{ fontSize: receivedFromFontSize }"
+                      >{{ receivedFromText }}</span>
                     </div>
 
-                    <!-- of [Organization] -->
+                    <!-- of [Organization] centered -->
                     <div class="slip-row">
                       <span class="slip-label">of</span>
-                      <span class="slip-line">{{ slipData?.organization || '—' }}</span>
+                      <span
+                        class="slip-dotted slip-val-serif slip-val-center"
+                        :style="{ fontSize: organizationFontSize }"
+                      >{{ organizationText }}</span>
                     </div>
 
-                    <!-- Copies of FORM CCB - 1 -->
+                    <!-- Copies of FORM CCB - 1 centered -->
                     <div class="slip-row">
-                      <span class="slip-label">Copies of FORM CCB - 1:</span>
-                      <span class="slip-line slip-copies">{{ formattedCopies }}</span>
-                    </div>
-
-                    <!-- Date Received (same typography weight/size as fields) -->
-                    <div class="slip-row">
-                      <span class="slip-label">Date Received:</span>
-                      <span class="slip-line slip-date">{{ formattedReceivedDate || '—' }}</span>
+                      <span class="slip-label">Copies of FORM CCB - 1</span>
+                      <span class="slip-dotted slip-val-serif slip-val-center slip-val-copies">{{ formattedCopies }}</span>
                     </div>
                   </div>
 
-                  <!-- Issuing Authority Section -->
+                  <!-- Issuing Authority Block (Signature / Name / Date only) -->
                   <div class="slip-authority">
-                    <p class="slip-authority-title">ISSUING AUTHORITY</p>
+                    <p class="slip-authority-heading">ISSUING AUTHORITY</p>
 
-                    <div class="slip-sig-block">
+                    <div class="slip-authority-fields">
                       <div class="slip-sig-row">
-                        <span class="slip-sig-label">Signature:</span>
-                        <div class="slip-sig-area">
+                        <span class="slip-label slip-auth-label">Signature:</span>
+                        <div class="slip-sig-line">
                           <img
                             v-if="printSignature && slipData?.signature_image"
                             :src="slipData.signature_image"
@@ -224,19 +309,14 @@ const declarantDisplayName = computed(
                         </div>
                       </div>
 
-                      <div class="slip-sig-row">
-                        <span class="slip-sig-label">Name:</span>
-                        <span class="slip-line">{{ slipData?.issuing_authority_name || '' }}</span>
+                      <div class="slip-row">
+                        <span class="slip-label slip-auth-label">Name:</span>
+                        <span class="slip-dotted slip-val-auth">{{ slipData?.issuing_authority_name || '' }}</span>
                       </div>
 
-                      <div v-if="slipData?.issuing_authority_title" class="slip-sig-row">
-                        <span class="slip-sig-label">Title:</span>
-                        <span class="slip-line">{{ slipData.issuing_authority_title }}</span>
-                      </div>
-
-                      <div class="slip-sig-row">
-                        <span class="slip-sig-label">Date:</span>
-                        <span class="slip-line">{{ formattedReceivedDate || '' }}</span>
+                      <div class="slip-row">
+                        <span class="slip-label slip-auth-label">Date:</span>
+                        <span class="slip-dotted slip-val-auth">{{ formattedReceivedDate || '' }}</span>
                       </div>
                     </div>
                   </div>
@@ -265,83 +345,64 @@ const declarantDisplayName = computed(
   flex-shrink: 0;
 }
 
+/* Exact A4 Portrait Container (210mm x 297mm) */
 .slip-page {
   position: relative;
   width: 210mm;
   height: 297mm;
-  padding: 15mm;
+  padding: 12mm 14mm 15mm 20mm;
   box-sizing: border-box;
   overflow: hidden;
   background: #ffffff;
-  color: #111827;
+  color: #000000;
   font-family: Arial, Helvetica, sans-serif;
   transform-origin: top left;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.16);
 }
 
-/* Confined Watermark */
-.slip-watermark {
+/* Left green dotted perforation line ~12mm from left edge, full height */
+.slip-perforation {
   position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  top: 0;
+  bottom: 0;
+  left: 12mm;
+  border-left: 2pt dotted #0b5d3b;
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* Confined Watermarks (opacity ~0.12) */
+.slip-wm-map {
+  position: absolute;
+  top: 10mm;
+  left: 18mm;
+  right: 10mm;
+  height: 112mm;
+  opacity: 0.12;
   pointer-events: none;
   user-select: none;
   z-index: 0;
-  opacity: 0.05;
-  overflow: hidden;
 }
 
-.slip-watermark-img {
-  width: 115mm;
-  height: 115mm;
-  object-fit: contain;
-}
-
-/* Confined Corner Markers */
-.slip-corner {
+.slip-wm-scales {
   position: absolute;
-  font-size: 7.5pt;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  top: 136mm;
+  left: 52%;
+  transform: translateX(-50%);
+  width: 112mm;
+  height: 112mm;
+  opacity: 0.12;
   pointer-events: none;
   user-select: none;
-  z-index: 1;
+  z-index: 0;
 }
 
-.slip-corner-tl {
-  top: 6mm;
-  left: 12mm;
-  color: #b91c1c;
-}
-.slip-corner-tr {
-  top: 6mm;
-  right: 12mm;
-  color: #14532d;
-}
-.slip-corner-bl {
-  bottom: 6mm;
-  left: 12mm;
-  color: #b91c1c;
-}
-.slip-corner-br {
-  bottom: 6mm;
-  right: 12mm;
-  color: #14532d;
-}
-
-/* Foreground Content */
-.slip-body {
+/* Foreground content: natural vertical flow ending ~85% down page */
+.slip-content {
   position: relative;
   z-index: 2;
-  height: 100%;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  padding: 4mm 2mm 6mm 2mm;
-  box-sizing: border-box;
 }
 
 .slip-header {
@@ -352,160 +413,173 @@ const declarantDisplayName = computed(
   width: 22mm;
   height: 22mm;
   object-fit: contain;
-  margin: 0 auto 2.5mm auto;
   display: block;
+  margin: 0 auto 2mm auto;
 }
 
 .slip-presidency {
   margin: 0;
-  font-size: 10pt;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 13pt;
   font-weight: 700;
-  color: #b91c1c;
-  letter-spacing: 0.18em;
+  color: #cc0000;
+  letter-spacing: 1px;
+  line-height: 1.2;
 }
 
 .slip-bureau {
-  margin: 1mm 0 2mm 0;
-  font-size: 17pt;
+  margin: 1mm 0 1.5mm 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 23.5pt;
   font-weight: 800;
-  color: #14532d;
-  letter-spacing: 0.1em;
+  color: #0b5d3b;
+  letter-spacing: 4.5px;
   line-height: 1.15;
+  white-space: nowrap;
 }
 
-.slip-address {
-  margin: 0.6mm 0;
-  font-size: 8.5pt;
-  color: #374151;
+.slip-address-block {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 9pt;
+  font-weight: 400;
+  color: #111111;
+  line-height: 1.28;
 }
 
-.slip-badges {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 4mm;
+.slip-address-block p {
+  margin: 0;
+}
+
+.slip-subhead {
+  text-align: center;
+  margin-top: 5mm;
 }
 
 .slip-secret {
-  font-size: 10pt;
+  margin: 0 0 3mm 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12pt;
   font-weight: 700;
-  color: #b91c1c;
-  letter-spacing: 0.12em;
-  width: 34mm;
+  color: #cc0000;
+  letter-spacing: 1.5px;
 }
 
-.slip-form-pill {
+.slip-form-badge-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 4.5mm;
+}
+
+.slip-form-badge {
   display: inline-block;
-  padding: 2mm 7mm;
-  background: #14532d;
+  background: #0b5d3b;
   color: #ffffff;
-  font-size: 10pt;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 13pt;
   font-weight: 700;
-  letter-spacing: 0.1em;
-  border-radius: 999px;
+  letter-spacing: 1.5px;
+  padding: 2.2mm 14mm;
+  clip-path: polygon(8% 0%, 92% 0%, 100% 50%, 92% 100%, 8% 100%, 0% 50%);
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
 
-.slip-spacer {
-  width: 34mm;
-}
-
 .slip-title {
-  text-align: center;
-  margin: 4mm 0 2mm 0;
-  font-size: 13pt;
+  margin: 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 20pt;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #111827;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  letter-spacing: 3px;
+  color: #000000;
 }
 
+/* Main Fields */
 .slip-fields {
+  margin-top: 11mm;
   display: flex;
   flex-direction: column;
-  gap: 6.5mm;
-  margin: 4mm 0;
-  font-size: 10.5pt;
+  gap: 10mm;
 }
 
 .slip-row {
   display: flex;
   align-items: baseline;
-  gap: 2.5mm;
+  gap: 3mm;
   width: 100%;
   min-width: 0;
 }
 
 .slip-label {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 12pt;
+  font-weight: 400;
+  color: #000000;
   flex-shrink: 0;
-  color: #374151;
-  font-weight: 500;
   white-space: nowrap;
 }
 
-.slip-line {
+.slip-dotted {
   flex: 1 1 0%;
   min-width: 0;
-  border-bottom: 1.5px dotted #4b5563;
-  padding: 0 2mm 1mm 2mm;
-  font-weight: 600;
-  color: #111827;
-  overflow-wrap: break-word;
-  word-break: break-word;
+  border-bottom: 2pt dotted #000000;
+  padding: 0 2mm 0.8mm 2mm;
+  color: #000000;
+  line-height: 1.1;
 }
 
-.slip-ref {
-  font-family: 'Courier New', Courier, monospace;
-  font-size: 11.5pt;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  color: #14532d;
-}
-
-.slip-name {
-  flex: 1.4 1 0%;
-}
-
-.slip-dash {
-  flex-shrink: 0;
-  color: #4b5563;
-}
-
-.slip-rank {
-  flex: 0.85 1 0%;
-}
-
-.slip-copies,
-.slip-date {
-  font-weight: 600;
-  font-size: 10.5pt;
-}
-
-/* Issuing Authority */
-.slip-authority {
-  border-top: 1px solid #9ca3af;
-  padding-top: 5mm;
-  margin-top: 4mm;
-}
-
-.slip-authority-title {
+.slip-val-id {
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 22pt;
+  font-weight: 400;
+  letter-spacing: 0.5px;
   text-align: center;
-  margin: 0 0 5mm 0;
-  font-size: 11pt;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: #111827;
 }
 
-.slip-sig-block {
+.slip-val-serif {
+  font-family: 'Times New Roman', Georgia, serif;
+  font-weight: 400;
+}
+
+.slip-val-nowrap {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.slip-val-center {
+  text-align: center;
+}
+
+.slip-val-copies {
+  font-size: 20pt;
+}
+
+/* Issuing Authority Block */
+.slip-authority {
+  margin-top: 14mm;
+}
+
+.slip-authority-heading {
+  text-align: center;
+  margin: 0 0 8mm 0;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 14pt;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #000000;
+}
+
+.slip-authority-fields {
   display: flex;
   flex-direction: column;
-  gap: 5.5mm;
-  max-width: 135mm;
+  gap: 9mm;
+  max-width: 148mm;
   margin: 0 auto;
-  font-size: 10.5pt;
+}
+
+.slip-auth-label {
+  width: 24mm;
 }
 
 .slip-sig-row {
@@ -515,29 +589,29 @@ const declarantDisplayName = computed(
   width: 100%;
 }
 
-.slip-sig-label {
-  width: 24mm;
-  flex-shrink: 0;
-  color: #374151;
-  font-weight: 500;
-}
-
-.slip-sig-area {
+.slip-sig-line {
   flex: 1;
   height: 18mm;
-  border-bottom: 1.5px dotted #4b5563;
+  border-bottom: 2pt dotted #000000;
   display: flex;
   align-items: flex-end;
-  justify-content: flex-start;
-  padding: 0 2mm 1mm 2mm;
+  justify-content: center;
+  padding-bottom: 1mm;
   box-sizing: border-box;
 }
 
 .slip-sig-img {
-  max-height: 16mm;
-  max-width: 65mm;
+  max-height: 17mm;
+  max-width: 70mm;
   object-fit: contain;
   display: block;
+}
+
+.slip-val-auth {
+  font-family: 'Times New Roman', Georgia, serif;
+  font-size: 18pt;
+  font-weight: 400;
+  text-align: center;
 }
 
 /* Exact Single A4 Page Print Override */
@@ -567,7 +641,7 @@ const declarantDisplayName = computed(
 
   .slip-preview-stage {
     padding: 0 !important;
-    background: white !important;
+    background: #ffffff !important;
     overflow: hidden !important;
     display: block !important;
   }
@@ -583,7 +657,7 @@ const declarantDisplayName = computed(
     margin: 0 !important;
     width: 210mm !important;
     height: 297mm !important;
-    padding: 15mm !important;
+    padding: 12mm 14mm 15mm 20mm !important;
     overflow: hidden !important;
     page-break-after: avoid !important;
     page-break-inside: avoid !important;

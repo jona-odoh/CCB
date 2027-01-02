@@ -164,11 +164,13 @@ async function buildSlipData(declaration) {
     `SELECT * FROM declarants WHERE id = ?`,
     [declaration.declarant_id]
   );
-  const officeName = await slipService.getOfficeName();
-  const issuingAuthorityName = await slipService.getIssuingAuthorityName();
-  const issuingAuthorityTitle = await slipService.getIssuingAuthorityTitle();
-  const signatureImage = await slipService.getSignatureImage();
-  const printSignatureDefault = await slipService.getPrintSignatureDefault();
+  const [officeName, issuingAuthorityName, signatureImage, printSignatureDefault, slipHeader] = await Promise.all([
+    slipService.getOfficeName(),
+    slipService.getIssuingAuthorityName(),
+    slipService.getSignatureImage(),
+    slipService.getPrintSignatureDefault(),
+    slipService.getSlipHeaderSettings(),
+  ]);
 
   return {
     reference_no: declaration.reference_no || declaration.slip_number,
@@ -187,9 +189,9 @@ async function buildSlipData(declaration) {
     received_by_name: declaration.received_by_name,
     office_name: officeName,
     issuing_authority_name: issuingAuthorityName,
-    issuing_authority_title: issuingAuthorityTitle,
     signature_image: signatureImage,
     print_signature_default: printSignatureDefault,
+    ...slipHeader,
   };
 }
 

@@ -7,7 +7,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useLicenseStore } from '@/stores/license';
 import { db } from '@/services/db';
 import { audit } from '@/services/audit';
-import { getStateCode } from '@/services/slip';
+import { getStateCode, DEFAULT_SLIP_HEADER } from '@/services/slip';
 import { toast } from '@/composables/useToast';
 import * as crypto from 'crypto-js';
 import Modal from '@/components/Modal.vue';
@@ -44,12 +44,15 @@ const officeSettings = ref({
   state_name: '',
   state_code: '',
   office_name: '',
+  office_address_line1: DEFAULT_SLIP_HEADER.office_address_line1,
+  office_address_line2: DEFAULT_SLIP_HEADER.office_address_line2,
+  office_phone: DEFAULT_SLIP_HEADER.office_phone,
+  office_email: DEFAULT_SLIP_HEADER.office_email,
 });
 
 // Issuing Authority Settings
 const issuingSettings = ref({
   issuing_authority_name: '',
-  issuing_authority_title: '',
   signature_image: '',
   print_signature_default: true,
   signaturePreview: '',
@@ -111,6 +114,10 @@ async function loadData() {
     state_name: s.state_name || '',
     state_code: s.state_code || '',
     office_name: s.office_name || '',
+    office_address_line1: s.office_address_line1 || DEFAULT_SLIP_HEADER.office_address_line1,
+    office_address_line2: s.office_address_line2 || DEFAULT_SLIP_HEADER.office_address_line2,
+    office_phone: s.office_phone || DEFAULT_SLIP_HEADER.office_phone,
+    office_email: s.office_email || DEFAULT_SLIP_HEADER.office_email,
   };
   
   // Derive state_code from state_name if empty
@@ -121,7 +128,6 @@ async function loadData() {
 
   issuingSettings.value = {
     issuing_authority_name: s.issuing_authority_name || '',
-    issuing_authority_title: s.issuing_authority_title || '',
     signature_image: s.signature_image || '',
     print_signature_default: s.print_signature_default === '1',
     signaturePreview: s.signature_image || '',
@@ -168,6 +174,10 @@ async function saveOfficeSettings() {
       state_name: officeSettings.value.state_name,
       state_code: officeSettings.value.state_code,
       office_name: officeSettings.value.office_name,
+      office_address_line1: officeSettings.value.office_address_line1,
+      office_address_line2: officeSettings.value.office_address_line2,
+      office_phone: officeSettings.value.office_phone,
+      office_email: officeSettings.value.office_email,
     });
     if (success) {
       await audit.update('settings', 'office', officeSettings.value);
@@ -188,7 +198,6 @@ async function saveIssuingSettings() {
   try {
     const success = await settingsStore.updateMultiple({
       issuing_authority_name: issuingSettings.value.issuing_authority_name,
-      issuing_authority_title: issuingSettings.value.issuing_authority_title,
       signature_image: issuingSettings.value.signature_image,
       print_signature_default: issuingSettings.value.print_signature_default ? '1' : '0',
     });
@@ -615,6 +624,29 @@ onMounted(() => {
             <label class="label-field">Office Name *</label>
             <input v-model="officeSettings.office_name" type="text" class="input-field" required placeholder="e.g. Code of Conduct Bureau, Lagos State Office" />
           </div>
+          <div class="pt-2 border-t border-border">
+            <h3 class="text-sm font-semibold text-text-primary mb-3">Acknowledgement Slip Header Details</h3>
+            <div class="space-y-3">
+              <div>
+                <label class="label-field">Address Line 1</label>
+                <input v-model="officeSettings.office_address_line1" type="text" class="input-field" placeholder="FEDERAL SECRETARIAT COMPLEX" />
+              </div>
+              <div>
+                <label class="label-field">Address Line 2</label>
+                <input v-model="officeSettings.office_address_line2" type="text" class="input-field" placeholder="P.M.B. 155, ABUJA F.C.T." />
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="label-field">Telephone</label>
+                  <input v-model="officeSettings.office_phone" type="text" class="input-field" placeholder="+234 (0) 708 374 2283" />
+                </div>
+                <div>
+                  <label class="label-field">E-mail</label>
+                  <input v-model="officeSettings.office_email" type="email" class="input-field" placeholder="chairmanccb@ccb.gov.ng" />
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div class="flex justify-end pt-4 border-t border-border">
             <button type="submit" :disabled="isSaving" class="btn-primary flex items-center gap-2">
@@ -640,11 +672,6 @@ onMounted(() => {
             <div>
               <label class="label-field">Name *</label>
               <input v-model="issuingSettings.issuing_authority_name" type="text" class="input-field" required placeholder="e.g. Dr. John Doe" />
-            </div>
-
-            <div>
-              <label class="label-field">Title *</label>
-              <input v-model="issuingSettings.issuing_authority_title" type="text" class="input-field" required placeholder="e.g. Director, State Office" />
             </div>
 
             <div>

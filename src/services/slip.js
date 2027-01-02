@@ -166,6 +166,27 @@ export async function previewReference(category, orgCode, lga = null) {
   return `${category}/${stateCode}/${effectiveOrgCode}/${year2}/${nextNum.toString().padStart(6, '0')}`;
 }
 
+export const DEFAULT_SLIP_HEADER = {
+  office_address_line1: 'FEDERAL SECRETARIAT COMPLEX',
+  office_address_line2: 'P.M.B. 155, ABUJA F.C.T.',
+  office_phone: '+234 (0) 708 374 2283',
+  office_email: 'chairmanccb@ccb.gov.ng',
+};
+
+export async function getSlipHeaderSettings() {
+  const rows = await db.select(
+    `SELECT key, value FROM settings WHERE key IN ('office_address_line1', 'office_address_line2', 'office_phone', 'office_email')`
+  );
+  const map = {};
+  for (const r of rows) map[r.key] = r.value;
+  return {
+    office_address_line1: map.office_address_line1 || DEFAULT_SLIP_HEADER.office_address_line1,
+    office_address_line2: map.office_address_line2 || DEFAULT_SLIP_HEADER.office_address_line2,
+    office_phone: map.office_phone || DEFAULT_SLIP_HEADER.office_phone,
+    office_email: map.office_email || DEFAULT_SLIP_HEADER.office_email,
+  };
+}
+
 export async function getOfficeName() {
   const result = await db.selectOne(
     `SELECT value FROM settings WHERE key = 'office_name'`

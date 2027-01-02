@@ -31,8 +31,9 @@ export const useSettingsStore = defineStore('settings', () => {
   async function updateSetting(key, value) {
     try {
       await db.execute(
-        `UPDATE settings SET value = ? WHERE key = ?`,
-        [value, key]
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        [key, value]
       );
       settings.value[key] = value;
       return true;
@@ -45,8 +46,9 @@ export const useSettingsStore = defineStore('settings', () => {
   async function updateMultiple(updates) {
     try {
       const statements = Object.entries(updates).map(([key, value]) => ({
-        sql: `UPDATE settings SET value = ? WHERE key = ?`,
-        params: [value, key],
+        sql: `INSERT INTO settings (key, value) VALUES (?, ?)
+              ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        params: [key, value],
       }));
       await db.transaction(statements);
       settings.value = { ...settings.value, ...updates };

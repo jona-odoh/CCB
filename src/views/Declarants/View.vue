@@ -26,7 +26,7 @@ import {
   UserCheck,
   Ban,
 } from 'lucide-vue-next';
-import { generateReference, getOfficeName, formatDeclarationType, getIssuingAuthorityName, getIssuingAuthorityTitle, getSignatureImage, getPrintSignatureDefault } from '@/services/slip';
+import { generateReference, getOfficeName, formatDeclarationType, getIssuingAuthorityName, getSignatureImage, getPrintSignatureDefault, getSlipHeaderSettings } from '@/services/slip';
 
 const route = useRoute();
 const authStore = useAuthStore();
@@ -198,12 +198,12 @@ async function handleReceiveDeclaration() {
       },
     });
 
-    const [officeName, issuingAuthorityName, issuingAuthorityTitle, signatureImage, printSignatureDefault] = await Promise.all([
+    const [officeName, issuingAuthorityName, signatureImage, printSignatureDefault, slipHeader] = await Promise.all([
       getOfficeName(),
       getIssuingAuthorityName(),
-      getIssuingAuthorityTitle(),
       getSignatureImage(),
       getPrintSignatureDefault(),
+      getSlipHeaderSettings(),
     ]);
 
     showReceiveModal.value = false;
@@ -229,9 +229,9 @@ async function handleReceiveDeclaration() {
       received_by_name: authStore.user?.full_name || '',
       office_name: officeName,
       issuing_authority_name: issuingAuthorityName,
-      issuing_authority_title: issuingAuthorityTitle,
       signature_image: signatureImage,
       print_signature_default: printSignatureDefault,
+      ...slipHeader,
     };
     showSlipPreview.value = true;
   } catch (error) {
@@ -249,12 +249,12 @@ async function handleReceiveDeclaration() {
 
 async function reprintSlip(decl) {
   try {
-    const [officeName, issuingAuthorityName, issuingAuthorityTitle, signatureImage, printSignatureDefault] = await Promise.all([
+    const [officeName, issuingAuthorityName, signatureImage, printSignatureDefault, slipHeader] = await Promise.all([
       getOfficeName(),
       getIssuingAuthorityName(),
-      getIssuingAuthorityTitle(),
       getSignatureImage(),
       getPrintSignatureDefault(),
+      getSlipHeaderSettings(),
     ]);
     slipPreviewData.value = {
       reference_no: decl.reference_no || decl.slip_number,
@@ -273,9 +273,9 @@ async function reprintSlip(decl) {
       received_by_name: decl.received_by_name || '',
       office_name: officeName,
       issuing_authority_name: issuingAuthorityName,
-      issuing_authority_title: issuingAuthorityTitle,
       signature_image: signatureImage,
       print_signature_default: printSignatureDefault,
+      ...slipHeader,
     };
     showSlipPreview.value = true;
   } catch (error) {
