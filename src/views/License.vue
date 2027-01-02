@@ -183,10 +183,11 @@ onMounted(() => {
           <div class="space-y-1 text-sm">
             <div class="flex justify-between"><span class="text-text-secondary">State:</span><span class="font-medium">{{ licenseState.state }}</span></div>
             <div class="flex justify-between"><span class="text-text-secondary">Office:</span><span class="font-medium">{{ licenseState.office }}</span></div>
-            <div class="flex justify-between"><span class="text-text-secondary">Plan:</span><span class="font-medium capitalize">{{ licenseState.plan }}</span></div>
+            <div class="flex justify-between"><span class="text-text-secondary">Plan:</span><span class="font-medium capitalize">{{ licenseState.permanent ? 'Permanent' : licenseState.plan }}</span></div>
+            <div v-if="licenseState.version" class="flex justify-between"><span class="text-text-secondary">Version:</span><span class="font-medium">{{ licenseState.version }}</span></div>
             <div class="flex justify-between"><span class="text-text-secondary">Issued:</span><span class="font-medium">{{ formatDate(licenseState.issued) }}</span></div>
-            <div class="flex justify-between"><span class="text-text-secondary">Expires:</span><span class="font-medium">{{ formatDate(licenseState.expiry) }}</span></div>
-            <div class="flex justify-between"><span class="text-text-secondary">Days Left:</span><span class="font-medium" :class="licenseState.daysRemaining <= 14 ? 'text-amber-600' : 'text-green-600'">{{ licenseState.daysRemaining }} days</span></div>
+            <div class="flex justify-between"><span class="text-text-secondary">Expires:</span><span class="font-medium" :class="licenseState.permanent ? 'text-green-700' : ''">{{ licenseState.permanent ? 'Never' : formatDate(licenseState.expiry) }}</span></div>
+            <div v-if="!licenseState.permanent" class="flex justify-between"><span class="text-text-secondary">Days Left:</span><span class="font-medium" :class="licenseState.daysRemaining <= 14 ? 'text-amber-600' : 'text-green-600'">{{ licenseState.daysRemaining }} days</span></div>
           </div>
         </div>
 
@@ -204,8 +205,8 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Activation Form (Director only) -->
-      <div class="border-t border-border pt-6">
+      <!-- Activation Form (Director only; hidden when permanently licensed) -->
+      <div v-if="!licenseState?.permanent" class="border-t border-border pt-6">
         <h3 class="text-lg font-semibold text-text-primary mb-4 flex items-center gap-2">
           <Key class="w-5 h-5" />
           Activate / Renew License

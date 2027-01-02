@@ -10,7 +10,7 @@ import { useSettingsStore } from '@/stores/settings';
 // Ed25519 public key embedded in the app (raw 32 bytes, base64)
 // Generated via: node tools/keygen/keygen.js generate-keypair --out-dir C:\dev\ccb-keys
 // Vendor keeps private.pem strictly offline outside the repository.
-const EMBEDDED_PUBLIC_KEY_B64 = 'CU5HjWPCwzcqOxuQLPZu+XQF88buHrnY0a71nYs6An4=';
+export const EMBEDDED_PUBLIC_KEY_B64 = 'CU5HjWPCwzcqOxuQLPZu+XQF88buHrnY0a71nYs6An4=';
 
 const TRIAL_DAYS = 30;
 const GRACE_DAYS = 14;
@@ -127,9 +127,7 @@ export async function getLicenseStatus() {
 
   try {
     const payload = JSON.parse(license.payload);
-    const expiryDate = new Date(payload.expiry + 'T23:59:59');
-    const now = new Date();
-    const daysRemaining = Math.ceil((expiryDate - now) / 86400000);
+    const isPermanent = payload.permanent === true && (payload.expiry === null || payload.expiry === undefined || payload.expiry === '');
 
     // Always verify against the embedded public key (never trust DB public_key column)
     const isValid = await verifyLicenseSignature(
@@ -138,17 +136,60 @@ export async function getLicenseStatus() {
       EMBEDDED_PUBLIC_KEY_B64
     );
 
-    // Check machine ID binding if present
+    // Check machine ID binding (required for permanent, optional for annual)
+    const currentMachineId = await getMachineId();
     let machineMatch = true;
-    if (payload.machine_id) {
-      const currentMachineId = await getMachineId();
+    let machineMismatchMessage = null;
+    if (isPermanent && !payload.machine_id) {
+      machineMatch = false;
+      machineMismatchMessage = 'Permanent license must be bound to a Machine ID.';
+    } else if (payload.machine_id) {
       machineMatch = payload.machine_id === currentMachineId;
+      if (!machineMatch) {
+        machineMismatchMessage = `License is bound to a different machine (expected: ${payload.machine_id}, current: ${currentMachineId}).`;
+      }
     }
 
-    let status = 'licensed';
     if (!isValid || !machineMatch) {
-      status = 'invalid';
-    } else if (daysRemaining <= 0) {
+      return {
+        status: 'invalid',
+        daysRemaining: isPermanent ? null : 0,
+        permanent: isPermanent,
+        version: payload.version || '1.x',
+        issued: payload.issued,
+        expiry: isPermanent ? null : payload.expiry,
+        state: payload.state,
+        office: payload.office,
+        plan: payload.plan,
+        machineId: payload.machine_id,
+        errorMessage: !isValid ? 'Invalid license signature.' : machineMismatchMessage,
+        isValid: false,
+      };
+    }
+
+    if (isPermanent) {
+      return {
+        status: 'licensed',
+        permanent: true,
+        version: payload.version || '1.x',
+        daysRemaining: null,
+        graceDaysRemaining: 0,
+        issued: payload.issued,
+        expiry: null,
+        state: payload.state,
+        office: payload.office,
+        plan: payload.plan || 'permanent',
+        machineId: payload.machine_id,
+        isValid: true,
+      };
+    }
+
+    const expiryDate = new Date(payload.expiry + 'T23:59:59');
+    const now = new Date();
+    const daysRemaining = Math.ceil((expiryDate - now) / 86400000);
+
+    let status = 'licensed';
+    if (daysRemaining <= 0) {
       status = 'expired';
     } else if (daysRemaining <= GRACE_DAYS) {
       status = 'grace';
@@ -156,6 +197,8 @@ export async function getLicenseStatus() {
 
     return {
       status,
+      permanent: false,
+      version: payload.version || '1.x',
       daysRemaining: Math.max(0, daysRemaining),
       graceDaysRemaining: status === 'expired' ? Math.max(0, GRACE_DAYS + daysRemaining) : 0,
       issued: payload.issued,
@@ -164,7 +207,7 @@ export async function getLicenseStatus() {
       office: payload.office,
       plan: payload.plan,
       machineId: payload.machine_id,
-      isValid: isValid && machineMatch,
+      isValid: true,
     };
   } catch (error) {
     console.error('Failed to parse license:', error);
@@ -217,7 +260,7 @@ export async function verifyLicenseSignature(payload, signatureB64, publicKeyB64
  * Decode a license key of the form base64url(payload).base64url(signature)
  * Returns { payload, payloadJson, signatureB64 } or throws Error with message.
  */
-function decodeLicenseKey(licenseKey) {
+export function decodeLicenseKey(licenseKey) {
   const parts = String(licenseKey || '').trim().split('.');
   if (parts.length !== 2 || !parts[0] || !parts[1]) {
     throw new Error('Invalid license key format (expected payload.signature)');
@@ -241,10 +284,17 @@ function decodeLicenseKey(licenseKey) {
 export async function activateLicense(licenseKey) {
   try {
     const { payload, payloadJson, signatureB64 } = decodeLicenseKey(licenseKey);
+    const isPermanent = payload.permanent === true && (payload.expiry === null || payload.expiry === undefined || payload.expiry === '');
 
     // Verify required fields
-    if (!payload.state || !payload.office || !payload.issued || !payload.expiry || !payload.plan) {
-      return { success: false, error: 'License payload missing required fields (state, office, issued, expiry, plan)' };
+    if (!payload.state || !payload.office || !payload.issued || !payload.plan) {
+      return { success: false, error: 'License payload missing required fields (state, office, issued, plan)' };
+    }
+    if (!isPermanent && !payload.expiry) {
+      return { success: false, error: 'Annual license payload missing expiry date' };
+    }
+    if (isPermanent && !payload.machine_id) {
+      return { success: false, error: 'Permanent license must be bound to a Machine ID' };
     }
 
     // Verify signature
@@ -253,18 +303,23 @@ export async function activateLicense(licenseKey) {
       return { success: false, error: 'Invalid license signature' };
     }
 
-    // Check machine ID binding
+    // Check machine ID binding (required for permanent, optional for annual)
     if (payload.machine_id) {
       const currentMachineId = await getMachineId();
       if (payload.machine_id !== currentMachineId) {
-        return { success: false, error: 'License is bound to a different machine. Machine ID must match.' };
+        return {
+          success: false,
+          error: `License is bound to a different machine (expected: ${payload.machine_id}, current: ${currentMachineId}).`,
+        };
       }
     }
 
-    // Check expiry
-    const expiryDate = new Date(payload.expiry + 'T23:59:59');
-    if (expiryDate < new Date()) {
-      return { success: false, error: 'License has already expired' };
+    // Check expiry for non-permanent licenses
+    if (!isPermanent) {
+      const expiryDate = new Date(payload.expiry + 'T23:59:59');
+      if (expiryDate < new Date()) {
+        return { success: false, error: 'License has already expired' };
+      }
     }
 
     // Store license + update status
@@ -310,8 +365,28 @@ export async function getLicenseState() {
   // A stored license exists - it drives the state
   if (licenseStatus.status !== 'none') {
     if (licenseStatus.status === 'licensed') {
+      if (licenseStatus.permanent) {
+        return {
+          type: 'licensed',
+          permanent: true,
+          version: licenseStatus.version || '1.x',
+          label: 'Licensed · Permanent',
+          daysRemaining: null,
+          expiry: null,
+          issued: licenseStatus.issued,
+          state: licenseStatus.state,
+          office: licenseStatus.office,
+          plan: 'permanent',
+          machineId: licenseStatus.machineId,
+          showBanner: false,
+          bannerMessage: null,
+          readOnly: false,
+        };
+      }
       return {
         type: 'licensed',
+        permanent: false,
+        version: licenseStatus.version || '1.x',
         label: `Licensed (${licenseStatus.daysRemaining} days)`,
         daysRemaining: licenseStatus.daysRemaining,
         expiry: licenseStatus.expiry,
@@ -319,6 +394,7 @@ export async function getLicenseState() {
         state: licenseStatus.state,
         office: licenseStatus.office,
         plan: licenseStatus.plan,
+        machineId: licenseStatus.machineId,
         showBanner: licenseStatus.daysRemaining <= 30,
         bannerMessage: licenseStatus.daysRemaining <= 14
           ? `License expires in ${licenseStatus.daysRemaining} day(s). Renew to continue.`
@@ -376,7 +452,7 @@ export async function getLicenseState() {
       label: 'License Invalid',
       daysRemaining: 0,
       showBanner: true,
-      bannerMessage: 'The stored license is invalid or bound to another machine. Please re-activate.',
+      bannerMessage: licenseStatus.errorMessage || 'The stored license is invalid or bound to another machine. Please re-activate.',
       readOnly: true,
     };
   }
